@@ -285,6 +285,45 @@ function iconForCode(code, night) {
   }
 }
 
+// World-clock (Elsewhen) cities: the list of places the user tracks there,
+// each with coordinates. The weather widget can step through them. Returns
+// { cities: [{ name, latitude, longitude }], hereIndex: number }.
+function parseWorldClockCities(raw) {
+  var cities = []
+  var hereIndex = 0
+  try {
+    var data = JSON.parse(String(raw || ""))
+    var found = null
+    function search(o) {
+      if (!o || found) return
+      if (Array.isArray(o)) { for (var i = 0; i < o.length && !found; i++) search(o[i]); return }
+      if (typeof o !== "object") return
+      if (o.id === "omarchy.elsewhen") { found = o; return }
+      for (var k in o) search(o[k])
+    }
+    search(data)
+    if (found && Array.isArray(found.cities)) {
+      for (var i = 0; i < found.cities.length; i++) {
+        var c = found.cities[i]
+        if (!c || typeof c !== "object") continue
+        var lat = parseFloat(c.lat)
+        var lon = parseFloat(c.lon)
+        if (isNaN(lat) || isNaN(lon)) continue
+        cities.push({ name: String(c.name || "").replace(/^\s+|\s+$/g, ""), latitude: lat, longitude: lon })
+      }
+      if (found.here && typeof found.here === "object") {
+        var hi = found.here
+        var hlat = parseFloat(hi.lat), hlon = parseFloat(hi.lon)
+        for (var j = 0; j < cities.length; j++) {
+          if (cities[j].name === String(hi.name || "") && cities[j].latitude === hlat && cities[j].longitude === hlon) { hereIndex = j; break }
+        }
+      }
+    }
+  } catch (e) { }
+  if (hereIndex >= cities.length) hereIndex = 0
+  return { cities: cities, hereIndex: hereIndex }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     parseLocationFile: parseLocationFile,
@@ -312,6 +351,8 @@ if (typeof module !== "undefined") {
     bareTempForDay: bareTempForDay,
     dayIcon: dayIcon,
     iconForOpenMeteoCode: iconForOpenMeteoCode,
-    iconForCode: iconForCode
+    iconForCode: iconForCode,
+    parseWorldClockCities: parseWorldClockCities
   }
 }
+

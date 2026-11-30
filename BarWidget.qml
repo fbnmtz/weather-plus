@@ -57,10 +57,19 @@ BarWidget {
     if (simpleLoader.item && simpleLoader.item.openFromHotkey) simpleLoader.item.openFromHotkey()
   }
 
+  function onWeatherCityChanged(city) {
+    if (!service) return
+    var loc = city ? { name: city.name, latitude: city.latitude, longitude: city.longitude } : null
+    if (detailsOpened || detailsWanted) service.setLocationOverride(loc)
+  }
+
   // The simple popup's footer hands over to the full Weather Plus view. Both
   // panels use this widget as their bar popout identity, so the simple popup
   // has to release the popout before the details popup asks for it.
   function openDetails() {
+    if (service && simpleLoader.item) service.setLocationOverride(simpleLoader.item.selectedWorldCity
+      ? { name: simpleLoader.item.selectedWorldCity.name, latitude: simpleLoader.item.selectedWorldCity.latitude, longitude: simpleLoader.item.selectedWorldCity.longitude }
+      : null)
     if (simpleLoader.item && simpleLoader.item.close) simpleLoader.item.close()
     ensureDetails()
     // Deferred: the compact popup releases the bar popout while closing, so

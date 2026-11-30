@@ -1269,6 +1269,9 @@ Scope {
   // file has been read, again every 30 minutes and on a new connection, so
   // a laptop that moves follows along. A failed lookup keeps the last place.
   property var configuredLocation: ({ name: "", latitude: null, longitude: null })
+  // When set (a world-clock city chosen in the compact view), the service
+  // follows that place instead of weather.json / auto-detect.
+  property var locationOverride: null
   property var detectedLocation: null
   property bool locationRead: false
   readonly property bool autoLocation: Model.isAutoLocation(configuredLocation)
@@ -1277,6 +1280,7 @@ Scope {
     var first = !locationRead
     locationRead = true
     configuredLocation = next
+    if (locationOverride) return
     setLocationIfChanged(Model.effectiveLocation(configuredLocation, detectedLocation))
     if (autoLocation && (first || !detectedLocation)) detectLocation()
   }
@@ -1286,8 +1290,18 @@ Scope {
     location = next
   }
 
+  function setLocationOverride(loc) {
+    if (!loc) {
+      locationOverride = null
+      setLocationIfChanged(Model.effectiveLocation(configuredLocation, detectedLocation))
+      return
+    }
+    locationOverride = { name: loc.name || "", latitude: loc.latitude, longitude: loc.longitude }
+    setLocationIfChanged(locationOverride)
+  }
+
   function detectLocation() {
-    if (!locationRead || !autoLocation || offline || geoProc.running) return
+    if (locationOverride || !locationRead || !autoLocation || offline || geoProc.running) return
     geoProc.command = Model.geoCommand(userAgent)
     geoProc.running = true
   }

@@ -67,6 +67,8 @@ Just click around, some advanced motions do exist however:
 |---|---|
 | Left click | Open or close the compact weather popup |
 | **Details** at the bottom of the compact popup | Open the full Weather Plus forecast and radar view |
+| ‹ / › in the compact popup footer | Step through the cities tracked in the world clock (Elsewhen); the bar and **Details** follow the chosen city |
+| On open | The compact popup starts on the world clock's current (home) city |
 | Right click | Notification with current weather |
 | Middle click, or `r` in the panel | Refresh now |
 | Click the place name, or Enter in the panel | Search for a location, or pick a favourite |

@@ -31,9 +31,15 @@ Panel {
   // Identify the caller the way the API asks and the same query answers 200.
   readonly property string openMeteoUserAgent: "omarchy-shell (+https://github.com/omacom/omarchy)"
 
+  function resetCity() {
+    if (worldCities.length === 0) { cityIndex = -1; return }
+    cityIndex = worldHereIndex
+  }
+
   function open() {
     openedFromHotkey = false
     root.controller.show()
+    resetCity()
     locationFile.reload()
     root.refresh()
   }
@@ -41,6 +47,7 @@ Panel {
   function openFromHotkey() {
     openedFromHotkey = true
     root.controller.show()
+    resetCity()
     locationFile.reload()
     root.refresh()
   }
@@ -77,17 +84,30 @@ Panel {
   property var configuredLocationState: ({ name: "", latitude: null, longitude: null })
   readonly property string configuredLocation: configuredLocationState.name
 
+  // Cities tracked in the world clock (Elsewhen). The weather view can step
+  // through them with the footer's prev/next buttons.
+  property var worldCities: []
+  property int worldHereIndex: 0
+  property int cityIndex: -1
+  readonly property var selectedWorldCity: (cityIndex >= 0 && cityIndex < worldCities.length) ? worldCities[cityIndex] : null
+  onCityIndexChanged: {
+    if (root.hostWidget && typeof root.hostWidget.onWeatherCityChanged === "function")
+      root.hostWidget.onWeatherCityChanged(selectedWorldCity)
+  }
+
   // With nothing configured, where geo.omarchy.org places this network, in the
   // same shape. Kept when a later lookup fails.
   property var detectedLocationState: ({ name: "", latitude: null, longitude: null })
   property bool detectingLocation: false
-  readonly property bool autoLocation: Model.isAutoLocation(configuredLocationState)
+  readonly property bool autoLocation: selectedWorldCity ? false : Model.isAutoLocation(configuredLocationState)
   onAutoLocationChanged: if (autoLocation) detectLocation()
 
   // The query is the wttr.in path segment (coordinates when known, else the
   // encoded name); empty means wttr.in's own IP auto-detect, used only when
   // geo.omarchy.org could not answer.
-  readonly property var locationState: Model.effectiveLocation(configuredLocationState, detectedLocationState)
+  readonly property var locationState: selectedWorldCity
+    ? { name: selectedWorldCity.name, latitude: selectedWorldCity.latitude, longitude: selectedWorldCity.longitude }
+    : Model.effectiveLocation(configuredLocationState, detectedLocationState)
   readonly property string locationQuery: Model.wttrLocationQuery(locationState.name, locationState.latitude, locationState.longitude)
 
   // Keep the previous report visible while the new location loads. The
@@ -121,6 +141,23 @@ Panel {
     onTriggered: locationFile.reload()
   }
 
+  // World-clock cities (Elsewhen): read from the shell config so we can step
+  // through every tracked place. Re-read on change.
+  property FileView worldClockFile: FileView {
+    path: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var parsed = Model.parseWorldClockCities(text())
+      root.worldCities = parsed.cities
+      root.worldHereIndex = parsed.hereIndex
+      if (root.worldCities.length === 0) root.cityIndex = -1
+      else if (root.cityIndex < 0 || root.cityIndex >= root.worldCities.length) root.cityIndex = root.worldHereIndex
+    }
+    onLoadFailed: { root.worldCities = []; root.cityIndex = -1 }
+  }
+
   property int forecastRetries: 0
   property int dailyForecastRetries: 0
 
@@ -151,7 +188,7 @@ Panel {
   // Auto-refresh interval in minutes; clamped to a sane minimum.
   readonly property int refreshMinutes: Math.max(1, parseInt(setting("refreshMinutes", 15), 10) || 15)
 
-  readonly property string reportLocation:  configuredLocation || (autoLocation ? detectedLocationState.name : "") || (areaInfo && areaInfo.areaName && areaInfo.areaName[0] ? areaInfo.areaName[0].value : "")
+  readonly property string reportLocation:  (selectedWorldCity ? selectedWorldCity.name : configuredLocation) || (autoLocation ? detectedLocationState.name : "") || (areaInfo && areaInfo.areaName && areaInfo.areaName[0] ? areaInfo.areaName[0].value : "")
   readonly property string reportTempNum:   current ? displayNumber(useImperial ? current.temp_F : current.temp_C) : ""
   readonly property string tempUnit:        "°" + (useImperial ? "F" : "C")
   readonly property string reportFeels:     current ? formatTemp(useImperial ? current.FeelsLikeF : current.FeelsLikeC) : ""
@@ -950,6 +987,59 @@ Panel {
         height: detailsButton.implicitHeight + Style.space(4)
         LayoutMirroring.enabled: Commons.I18n.rightToLeft
         LayoutMirroring.childrenInherit: true
+
+        // World-clock city stepper (only when Elsewhen cities exist).
+        Row {
+          id: cityStepper
+          visible: root.worldCities.length > 1
+          anchors.left: parent.left
+          anchors.leftMargin: Style.space(16)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(6)
+
+          Button {
+            id: prevCityButton
+            text: "‹"
+            fontSize: Style.font.body
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(4)
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            bordered: true
+            focusable: true
+            onClicked: {
+              if (root.worldCities.length === 0) return
+              root.cityIndex = (root.cityIndex - 1 + root.worldCities.length) % root.worldCities.length
+            }
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.selectedWorldCity ? root.selectedWorldCity.name : ""
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            elide: Text.ElideRight
+            width: Math.min(implicitWidth, Style.space(120))
+          }
+
+          Button {
+            id: nextCityButton
+            text: "›"
+            fontSize: Style.font.body
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(4)
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            bordered: true
+            focusable: true
+            onClicked: {
+              if (root.worldCities.length === 0) return
+              root.cityIndex = (root.cityIndex + 1) % root.worldCities.length
+            }
+          }
+        }
 
         Button {
           id: detailsButton
