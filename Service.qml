@@ -99,11 +99,11 @@ Scope {
 
   // ---------------------------------------------------------------- map mode
 
-  // Two views of the same place in the map box: the animated radar (with
-  // rain) or a braille OSM frame rendered in-process by the small Rust helper.
-  // The choice lives here so the panel footer and the IPC agree; the frame
-  // itself is shared by whichever panel is open.
-  property string mapMode: "visual"
+  // Two views of the same place in the map box: a braille OSM frame rendered
+  // in-process by the small Rust helper (the default) or the animated radar
+  // with rain. The choice lives here so the panel footer and the IPC agree;
+  // the frame itself is shared by whichever panel is open.
+  property string mapMode: "terminal"
   property real terminalZoom: 10
   // Null follows the chosen place; an object is a user pan.
   property var terminalCenter: null

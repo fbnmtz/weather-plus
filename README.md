@@ -7,7 +7,8 @@ radar view, in one plugin and one repository.
 
 Clicking the pill opens the compact weather popup. Its footer has a
 **Details** button that opens the full Weather Plus view: the detailed
-forecast, warnings and the lazy-loaded radar map.
+forecast, warnings and the map. The map opens as a text (braille) map by
+default; the animated radar is one click away in the same footer.
 
 The forecast uses Yr as the backend without making it too bloated.
 Perfect for me, might still be too much for you!
@@ -69,7 +70,7 @@ Just click around, some advanced motions do exist however:
 | Click the ☆ / ★ on a search result | Add or remove that place as a favourite |
 | Click a warning | Show the advice that comes with it |
 | Click **Radar ‹**, or → / `l` in the panel (← / `h` closes) | Hide/show the map beside the forecast (shown by default) |
-| **Visual** / **Terminal** at the bottom of the map | Switch between the animated radar and an embedded braille OSM frame |
+| **Terminal** / **Visual** at the bottom of the map | Switch between the braille OSM frame (default) and the animated radar |
 | **↗** (in Terminal mode) | Open the full tmaps TUI in a terminal near the map |
 | Mouse wheel on the braille map, `+` / `−` | Zoom the terminal map (the middle button re-centres it) |
 | → / ← (`l` / `h`) in Terminal mode | Pan the braille map; with the radar they hide/show it |

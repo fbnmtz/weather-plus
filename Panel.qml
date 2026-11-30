@@ -177,7 +177,7 @@ Panel {
 
   // Map mode and its braille frame come from the service, so switching the
   // panel or using the shell command shows the same view.
-  readonly property string mapMode: service ? service.mapMode : "visual"
+  readonly property string mapMode: service ? service.mapMode : "terminal"
   readonly property string terminalFrame: service ? service.terminalFrame : ""
   readonly property string terminalLabels: service ? service.terminalLabels : ""
   readonly property bool terminalFrameBusy: service ? service.terminalFrameBusy : false
@@ -2283,14 +2283,14 @@ Panel {
           spacing: 2
 
           MapModeButton {
-            label: root.t.visualMap
-            selected: root.mapMode === "visual"
-            onClicked: root.setMapMode("visual")
-          }
-          MapModeButton {
             label: root.t.terminalMap
             selected: root.mapMode === "terminal"
             onClicked: root.setMapMode("terminal")
+          }
+          MapModeButton {
+            label: root.t.visualMap
+            selected: root.mapMode === "visual"
+            onClicked: root.setMapMode("visual")
           }
           MapModeButton {
             visible: root.mapMode === "terminal"

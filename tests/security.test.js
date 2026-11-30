@@ -602,6 +602,15 @@ test("the compact popup hands over to the full Weather Plus view", () => {
   }
 })
 
+test("the full view opens on the text map, with the radar one switch away", () => {
+  const root = path.join(__dirname, "..")
+  const service = fs.readFileSync(path.join(root, "Service.qml"), "utf8")
+  assert.match(service, /property string mapMode: "terminal"/)
+  const panel = fs.readFileSync(path.join(root, "Panel.qml"), "utf8")
+  assert.match(panel, /root\.setMapMode\("visual"\)/)
+  assert.match(panel, /root\.setMapMode\("terminal"\)/)
+})
+
 test("the braille map zooms with the wheel, not the radar underneath", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "Panel.qml"), "utf8")
   const terminal = source.slice(source.indexOf("id: terminalMapComponent"), source.indexOf("id: yrMapComponent"))

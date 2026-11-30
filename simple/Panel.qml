@@ -947,18 +947,25 @@ Panel {
 
       Item {
         width: parent.width
-        height: detailsButton.implicitHeight
+        height: detailsButton.implicitHeight + Style.space(4)
         LayoutMirroring.enabled: Commons.I18n.rightToLeft
         LayoutMirroring.childrenInherit: true
 
         Button {
           id: detailsButton
           anchors.right: parent.right
-          anchors.rightMargin: Style.space(8)
+          anchors.rightMargin: Style.space(16)
+          anchors.verticalCenter: parent.verticalCenter
           text: strings.t("details")
+          iconText: "󰍉"
+          iconSize: Style.font.iconSmall
+          fontSize: Style.font.bodySmall
+          horizontalPadding: Style.space(10)
+          verticalPadding: Style.space(4)
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
           bordered: true
+          focusable: true
           onClicked: root.openDetails()
         }
       }
