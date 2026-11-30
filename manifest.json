@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "io.github.nameproof.nordic-weather",
-  "name": "Nordic Weather",
+  "id": "weather-plus",
+  "name": "Weather Plus",
   "version": "1.4.0",
   "author": "nameproof",
   "license": "MIT",
-  "description": "Weather bar with a detailed forecast and lazy-loaded radar map covering the Nordic region, replacing the built-in weather widget.",
+  "description": "Weather bar with a detailed forecast and a lazy-loaded radar map that follows any place, replacing the built-in weather widget.",
   "kinds": [
     "service",
     "bar-widget"
@@ -18,7 +18,7 @@
     "clonedFrom": "omarchy.weather"
   },
   "barWidget": {
-    "displayName": "Nordic Weather",
+    "displayName": "Weather Plus",
     "description": "Weather pill with forecast panel",
     "category": "Info",
     "allowMultiple": false,

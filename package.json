@@ -1,5 +1,5 @@
 {
-  "name": "nordic-weather",
+  "name": "weather-plus",
   "private": true,
   "engines": {
     "node": ">=20.1"

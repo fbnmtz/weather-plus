@@ -25,7 +25,7 @@ Scope {
 
   readonly property string pluginId: Model.PLUGIN_ID
 
-  Component.onCompleted: console.log("nordic-weather: service started")
+  Component.onCompleted: console.log("weather-plus: service started")
 
   // ---------------------------------------------------------------- settings
 
@@ -97,6 +97,92 @@ Scope {
     viewers = next
   }
 
+  // ---------------------------------------------------------------- map mode
+
+  // Two views of the same place in the map box: the animated radar (with
+  // rain) or a braille OSM frame rendered in-process by the small Rust helper.
+  // The choice lives here so the panel footer and the IPC agree; the frame
+  // itself is shared by whichever panel is open.
+  property string mapMode: "visual"
+  property real terminalZoom: 10
+  // Null follows the chosen place; an object is a user pan.
+  property var terminalCenter: null
+  property string terminalFrame: ""
+  property string terminalFrameError: ""
+  property bool terminalFrameBusy: false
+  property bool terminalFramePending: false
+  property int terminalCols: 80
+  property int terminalRows: 40
+
+  function terminalCoords() {
+    if (terminalCenter && Model.hasCoordinates({ latitude: terminalCenter.lat, longitude: terminalCenter.lon }))
+      return { lat: Model.roundCoord(terminalCenter.lat), lon: Model.roundCoord(terminalCenter.lon) }
+    return { lat: Model.roundCoord(location.latitude), lon: Model.roundCoord(location.longitude) }
+  }
+
+  function setMapMode(mode) {
+    var next = mode === "terminal" ? "terminal" : "visual"
+    if (next === mapMode) return
+    mapMode = next
+    if (next === "terminal") {
+      terminalCenter = null
+      scheduleTerminalFrame()
+    }
+  }
+
+  function configureTerminalFrame(cols, rows) {
+    var c = Math.max(10, Math.min(400, Math.floor(Number(cols) || 80)))
+    var r = Math.max(5, Math.min(300, Math.floor(Number(rows) || 40)))
+    if (c === terminalCols && r === terminalRows) return
+    terminalCols = c
+    terminalRows = r
+    scheduleTerminalFrame()
+  }
+
+  function zoomTerminalMap(delta) {
+    var next = Math.max(1, Math.min(16, Math.round((terminalZoom + delta) * 10) / 10))
+    if (next === terminalZoom) return
+    terminalZoom = next
+    scheduleTerminalFrame()
+  }
+
+  function panTerminalMap(dlat, dlon) {
+    var c = terminalCoords()
+    var scale = 1 / Math.pow(2, terminalZoom)
+    var lon = c.lon + (Number(dlon) || 0) * scale * 8
+    while (lon > 180) lon -= 360
+    while (lon < -180) lon += 360
+    terminalCenter = {
+      lat: Math.max(-85, Math.min(85, c.lat - (Number(dlat) || 0) * scale * 6)),
+      lon: lon
+    }
+    scheduleTerminalFrame()
+  }
+
+  function recenterTerminalMap() {
+    terminalCenter = null
+    scheduleTerminalFrame()
+  }
+
+  function scheduleTerminalFrame() {
+    if (mapMode !== "terminal" || !anyOpen) return
+    if (terminalFrameProc.running) {
+      terminalFramePending = true
+      return
+    }
+    terminalFrameTimer.restart()
+  }
+
+  function requestTerminalFrame() {
+    if (mapMode !== "terminal" || !anyOpen || !hasLocation || terminalFrameProc.running) return
+    var c = terminalCoords()
+    terminalFrameError = ""
+    terminalFrameProc.command = Model.terminalFrameCommand(c.lat, c.lon, terminalZoom, terminalCols, terminalRows)
+    terminalFrameProc.running = true
+  }
+
+  onLocationChanged: if (mapMode === "terminal" && !terminalCenter) scheduleTerminalFrame()
+
   // The pointer is on a bar widget, so its panel may open next: check what
   // opening would (the nowcast at the open cadence), so a fresh value is
   // often in before the click.
@@ -132,7 +218,7 @@ Scope {
   readonly property int refreshJitterMs: Model.jitterMs()
   // After a 429, requests to that service ("met" or "yr", Model.requestService)
   // pause until this time.
-  property var backoffUntil: ({ met: 0, yr: 0, smhi: 0, fmi: 0 })
+  property var backoffUntil: ({ met: 0, yr: 0, rv: 0, smhi: 0, fmi: 0 })
   property var failures: ({})
 
   // Parsed bodies, reused until the cached body changes.
@@ -147,7 +233,7 @@ Scope {
   readonly property bool offline: connectivity === NetworkConnectivity.None
     || connectivity === NetworkConnectivity.Limited || connectivity === NetworkConnectivity.Portal
   onConnectivityChanged: {
-    console.log("nordic-weather: connectivity " + connectivity)
+    console.log("weather-plus: connectivity " + connectivity)
     if (connectivity === NetworkConnectivity.Full) {
       failures = ({})
       // Later: `offline` (derived from connectivity) may not have caught up
@@ -254,7 +340,7 @@ Scope {
       return now >= Math.max(entry.expiresMs, entry.fetchedMs
         + (anyOpen || openSoon ? 2 * 60000 : Model.NOWCAST_BACKGROUND_MS))
     // Radar indexes and lightning: only polled while the radar is on screen.
-    if (kind === "yrObs" || kind === "yrNow")
+    if (kind === "yrObs" || kind === "yrNow" || kind === "rvMap")
       return now >= Math.max(entry.expiresMs, entry.fetchedMs + 2 * 60000)
     if (kind === "lightning")
       return now >= Math.max(entry.expiresMs, entry.fetchedMs + 60000)
@@ -277,10 +363,14 @@ Scope {
       var nowcastCovered = !cache.nowcast || cache.nowcast.key !== urls.nowcast || cache.nowcast.body !== ""
       startFetch(nowcastProc, "nowcast", urls.nowcast, (force && nowcastCovered) || isDue("nowcast", urls.nowcast, now, openSoon === true))
     }
-    if (yrRadarActive && now >= backoffUntil.yr) {
-      startFetch(yrObsProc, "yrObs", Model.YR_RADAR_OBS_INDEX, force || isDue("yrObs", Model.YR_RADAR_OBS_INDEX, now))
-      startFetch(yrNowProc, "yrNow", Model.YR_RADAR_NOWCAST_INDEX, force || isDue("yrNow", Model.YR_RADAR_NOWCAST_INDEX, now))
-      startFetch(lightningProc, "lightning", Model.YR_LIGHTNING_URL, force || isDue("lightning", Model.YR_LIGHTNING_URL, now))
+    if (yrRadarActive) {
+      if (yrCoverage && now >= backoffUntil.yr) {
+        startFetch(yrObsProc, "yrObs", Model.YR_RADAR_OBS_INDEX, force || isDue("yrObs", Model.YR_RADAR_OBS_INDEX, now))
+        startFetch(yrNowProc, "yrNow", Model.YR_RADAR_NOWCAST_INDEX, force || isDue("yrNow", Model.YR_RADAR_NOWCAST_INDEX, now))
+        startFetch(lightningProc, "lightning", Model.YR_LIGHTNING_URL, force || isDue("lightning", Model.YR_LIGHTNING_URL, now))
+      } else if (!yrCoverage && now >= backoffUntil.rv) {
+        startFetch(rvMapProc, "rvMap", Model.RV_RADAR_INDEX, force || isDue("rvMap", Model.RV_RADAR_INDEX, now))
+      }
       maybeDownloadYrTiles()
     }
   }
@@ -316,10 +406,10 @@ Scope {
     var urls = requestUrls()
     var current = urls && urls[kind] === url
 
-    console.log("nordic-weather: " + kind + " HTTP " + (response.status || "failed")
+    console.log("weather-plus: " + kind + " HTTP " + (response.status || "failed")
       + (response.headers.expires ? ", expires " + response.headers.expires : ""))
     if (response.status === 203)
-      console.warn("nordic-weather: " + kind + " API version is deprecated: " + url)
+      console.warn("weather-plus: " + kind + " API version is deprecated: " + url)
     if (response.status === 200 || response.status === 203 || response.status === 304) {
       var parsedBody = null
       if (response.status !== 304) {
@@ -327,13 +417,14 @@ Scope {
         else if (kind === "sun") parsedBody = Model.parseSun(response.body, now)
         else if (kind === "moon") parsedBody = Model.parseMoon(response.body, now)
         else if (kind === "yrObs" || kind === "yrNow") parsedBody = Model.parseTileIndex(response.body, now)
+        else if (kind === "rvMap") parsedBody = Model.parseRainViewerIndex(response.body, now)
         else if (kind === "lightning") parsedBody = Model.parseLightning(response.body, now)
       }
       // Checked before anything is stored: what is cached stays usable.
       var unreadable = response.status !== 304 && (parsedBody === null
-        || ((kind === "yrObs" || kind === "yrNow") && !parsedBody.length)
+        || ((kind === "yrObs" || kind === "yrNow" || kind === "rvMap") && !parsedBody.length)
         || ((kind === "forecast" || kind === "nowcast") && !Model.usableTimeseries(kind, parsedBody, now)))
-      var fallbackTtl = kind === "yrObs" || kind === "yrNow" || kind === "lightning" ? 60000
+      var fallbackTtl = kind === "yrObs" || kind === "yrNow" || kind === "rvMap" || kind === "lightning" ? 60000
         : kind === "nowcast" ? 5 * 60000 : kind === "forecast" ? 30 * 60000 : 24 * 3600000
       var entry = unreadable ? null : Model.cacheEntryFromResponse(entryFor(kind), url, response, now, fallbackTtl)
       if (unreadable) {
@@ -355,13 +446,13 @@ Scope {
       setCacheEntry(kind, { key: url, body: "", lastModified: "", expiresMs: now + 24 * 3600000, fetchedMs: now })
     } else if (response.status === 429) {
       var service = Model.requestService(kind)
-      console.warn("nordic-weather: throttled by " + service + " (429), pausing its requests for 10 min")
+      console.warn("weather-plus: throttled by " + service + " (429), pausing its requests for 10 min")
       var next = Object.assign({}, backoffUntil)
       next[service] = now + 10 * 60000
       backoffUntil = next
       recordFailure(kind, url, "HTTP 429")
     } else {
-      if (response.status === 403) console.warn("nordic-weather: 403 Forbidden for " + url)
+      if (response.status === 403) console.warn("weather-plus: 403 Forbidden for " + url)
       recordFailure(kind, url, response.status ? "HTTP " + response.status : "network error")
     }
 
@@ -369,7 +460,7 @@ Scope {
     // An awaited radar index is answered only once it is stored: ended
     // earlier, the radar would briefly count as usable with the old index
     // and start loading from it.
-    if ((kind === "yrObs" || kind === "yrNow") && yrAwaiting[kind]) {
+    if ((kind === "yrObs" || kind === "yrNow" || kind === "rvMap") && yrAwaiting[kind]) {
       var awaiting = Object.assign({}, yrAwaiting)
       awaiting[kind] = false
       yrClockMs = now
@@ -555,7 +646,7 @@ Scope {
     var now = Date.now()
     var response = Model.parseHttpResponse(raw)
     var provider = warnProvider(kind)
-    console.log("nordic-weather: " + kind + " HTTP " + (response.status || "failed"))
+    console.log("weather-plus: " + kind + " HTTP " + (response.status || "failed"))
     if (response.status === 304 && kind !== "warnFmiAtom") {
       var stored = warnStore[provider]
       var v = warnValidators(response)
@@ -576,7 +667,7 @@ Scope {
       if (response.status === 429) backoffUntil = Object.assign({}, backoffUntil, { fmi: now + 10 * 60000 })
     } else if (response.status === 429) {
       var service = Model.requestService(kind)
-      console.warn("nordic-weather: throttled by " + service + " (429), pausing its requests for 10 min")
+      console.warn("weather-plus: throttled by " + service + " (429), pausing its requests for 10 min")
       var nextBackoff = Object.assign({}, backoffUntil)
       nextBackoff[service] = now + 10 * 60000
       backoffUntil = nextBackoff
@@ -721,7 +812,7 @@ Scope {
 
   // Model.parseFavorites; this plugin's own file, next to the shared
   // weather.json.
-  readonly property string favoritesPath: Quickshell.env("HOME") + "/.local/state/omarchy/settings/nordic-weather-favorites.json"
+  readonly property string favoritesPath: Quickshell.env("HOME") + "/.local/state/omarchy/settings/weather-plus-favorites.json"
   property var favorites: []
 
   function setFavorites(list) {
@@ -763,11 +854,32 @@ Scope {
     Util.execArgv(argv)
   }
 
+  // Optional companion view: tmaps draws the OSM base map in a terminal,
+  // centred on the chosen place. The precipitation layers stay here; tmaps
+  // only sees coordinates, never our radar frames or the place name.
+  function openTerminalMap(geometry) {
+    if (!hasLocation) return
+    terminalMapProc.command = Model.terminalMapCommand(
+      Model.roundCoord(location.latitude), Model.roundCoord(location.longitude),
+      terminalZoom, geometry || {})
+    terminalMapProc.running = true
+  }
+
   // ---------------------------------------------------------------- radar
 
-  // The radar side panel: yr.no's radar frames on our own base map. Only
-  // downloaded and animated while some panel shows it.
+  // The radar side panel: radar frames on a map centred on the chosen place.
+  // Inside yr.no's Nordic area its radar (with nowcast and lightning) is
+  // used; everywhere else RainViewer's global radar and OSM's base map.
+  // Only downloaded and animated while some panel shows it.
   readonly property bool yrRadarActive: radarViewer !== null && hasLocation && cacheReady
+  readonly property bool yrCoverage: hasLocation && Model.inYrCoverage(location.latitude, location.longitude)
+  onYrCoverageChanged: {
+    // A place in another source's area: don't show frames from the old one.
+    dropYrLoops()
+    yrRadarDoneKey = ""
+    yrComposedKey = ""
+    baseMapDoneKey = ""
+  }
   onYrRadarActiveChanged: if (yrRadarActive) {
     yrPlayhead = { frame: 0, tick: yrPlayhead.tick }
     yrPaused = false
@@ -776,9 +888,12 @@ Scope {
     // Index refreshes due now are waited for before anything shows, so a
     // loop from before (minutes or a night ago) never plays first. Decided
     // before any request starts, so nothing loads from the old index.
-    var canFetch = !offline && cacheLoaded && now >= backoffUntil.yr
-    yrAwaiting = { yrObs: canFetch && yrIndexDue("yrObs", now), yrNow: canFetch && yrIndexDue("yrNow", now) }
-    if (yrAwaiting.yrObs || yrAwaiting.yrNow) yrAwaitTimeout.restart()
+    var service = yrCoverage ? "yr" : "rv"
+    var canFetch = !offline && cacheLoaded && now >= backoffUntil[service]
+    yrAwaiting = yrCoverage
+      ? { yrObs: canFetch && yrIndexDue("yrObs", now), yrNow: canFetch && yrIndexDue("yrNow", now) }
+      : { rvMap: canFetch && isDue("rvMap", Model.RV_RADAR_INDEX, now) }
+    if (yrAwaiting.yrObs || yrAwaiting.yrNow || yrAwaiting.rvMap) yrAwaitTimeout.restart()
     if (!yrRadarUsable) dropYrLoops()
     // Later: the map view derived from this panel may not have caught up.
     Qt.callLater(maybeFetch, false)
@@ -792,17 +907,21 @@ Scope {
   // Radar index refreshes awaited since the radar opened (see above). A
   // response of any kind ends the wait; so does the timeout, so a hung
   // request can't keep the radar empty.
-  property var yrAwaiting: ({ yrObs: false, yrNow: false })
+  property var yrAwaiting: ({ yrObs: false, yrNow: false, rvMap: false })
   Timer {
     id: yrAwaitTimeout
     interval: 8000
-    onTriggered: root.yrAwaiting = { yrObs: false, yrNow: false }
+    onTriggered: root.yrAwaiting = { yrObs: false, yrNow: false, rvMap: false }
   }
   // Wall-clock time for the radar's age check (Model.radarUsable), set on
   // opening, when an awaited index arrives and every minute.
   property double yrClockMs: Date.now()
-  readonly property bool yrRadarUsable: Model.radarUsable(yrIndex, yrClockMs, yrAwaiting.yrObs || yrAwaiting.yrNow,
-                                                            cache.yrObs ? cache.yrObs.fetchedMs : NaN)
+  readonly property bool yrRadarUsable: yrCoverage
+    ? Model.radarUsable(yrIndex, yrClockMs, yrAwaiting.yrObs || yrAwaiting.yrNow,
+                        cache.yrObs ? cache.yrObs.fetchedMs : NaN)
+    : Model.radarUsable(rvIndex, yrClockMs, !!yrAwaiting.rvMap,
+                        cache.rvMap ? cache.rvMap.fetchedMs : NaN)
+  readonly property var rvIndex: Model.rainViewerFrames(cache.rvMap ? cache.rvMap.body : "", yrClockMs)
   onYrRadarUsableChanged: if (!yrRadarUsable) dropYrLoops()
 
   // Also forgets what was assembled, so the loops are built again from
@@ -819,7 +938,7 @@ Scope {
   // built on them and check tiles and frames again, rather than hold on a
   // frame that can't load.
   function radarImagesFailed() {
-    console.warn("nordic-weather: radar frame images missing, reloading them")
+    console.warn("weather-plus: radar frame images missing, reloading them")
     dropYrLoops()
     yrRadarDoneKey = ""
     maybeDownloadYrTiles()
@@ -827,8 +946,9 @@ Scope {
 
   // ---------------------------------------------------------------- radar: yr.no map
 
-  // Our own base map (map/, from OpenStreetMap) with yr.no's radar tiles on
-  // top. The view never leaves the radar coverage (Model.mapView).
+  // The base map follows the chosen place. In the Nordic area the shipped
+  // OSM masks are coloured by the theme and the view stays inside yr.no's
+  // coverage; elsewhere OSM raster tiles are cached and the view is free.
   readonly property int mapStep: Model.clampMapStep(cache.prefs ? cache.prefs.mapStep : undefined)
 
   function zoomMap(delta) {
@@ -864,15 +984,47 @@ Scope {
   // The radar indexes as cached, and what may be shown of them: nothing
   // while too old or while their refresh is awaited (yrRadarUsable).
   readonly property var yrIndex: Model.radarFrames(cache.yrObs ? cache.yrObs.body : "", cache.yrNow ? cache.yrNow.body : "", yrClockMs)
-  readonly property var yrRadar: yrRadarUsable ? yrIndex : ({ frames: [], nowIndex: -1 })
+  readonly property var yrRadar: yrRadarUsable ? (yrCoverage ? yrIndex : rvIndex) : ({ frames: [], nowIndex: -1 })
   // The map's real pixel size, from the panel showing it.
   readonly property int yrMapWidth: radarViewer ? radarViewer.width : 0
   readonly property int yrMapHeight: radarViewer ? radarViewer.height : 0
   readonly property var mapViewState: hasLocation
-    ? Model.mapView(mapStep, location.latitude, location.longitude, yrMapWidth, yrMapHeight) : null
-  readonly property var yrBaseTiles: mapViewState ? Model.viewTiles(mapViewState, yrMapWidth, yrMapHeight) : []
+    ? Model.mapView(mapStep, location.latitude, location.longitude, yrMapWidth, yrMapHeight,
+                    yrCoverage ? undefined : null) : null
+  // Don't put Image elements on screen before their files exist: they don't
+  // retry a missing file. The Nordic masks ship with the plugin; OSM tiles
+  // are fetched first (and cached for 30 days by tileDownloadCommand).
+  // Derived straight from the view (not from yrViewKey, whose binding may
+  // still hold the previous view for one update) so no Image is created
+  // before its file is on disk.
+  readonly property string baseMapTileKey: Model.mapViewKey(mapViewState, yrMapWidth, yrMapHeight)
+  readonly property bool baseMapReady: yrCoverage || !mapViewState || baseMapDoneKey === baseMapTileKey
+  readonly property var yrBaseTiles: mapViewState && baseMapReady
+    ? Model.viewTiles(mapViewState, yrMapWidth, yrMapHeight) : []
   readonly property var yrRadarTiles: mapViewState
-    ? Model.viewTiles(Model.radarView(mapViewState), yrMapWidth, yrMapHeight) : []
+    ? Model.viewTiles(Model.radarView(mapViewState, yrCoverage ? Model.YR_RADAR_ZOOM : Model.RV_RADAR_ZOOM),
+                      yrMapWidth, yrMapHeight) : []
+  property string baseMapDoneKey: ""
+  onBaseMapDoneKeyChanged: {
+    Qt.callLater(maybeDownloadYrTiles)
+    Qt.callLater(maybeComposeYrFrames)
+  }
+  Timer {
+    id: baseRetry
+    interval: 10000
+    onTriggered: root.maybeDownloadBasemap()
+  }
+
+  function maybeDownloadBasemap() {
+    if (!yrRadarActive || yrCoverage || baseMapTileKey === "" || baseMapDoneKey === baseMapTileKey
+        || baseMapProc.running || baseRetry.running) return
+    baseMapProc.key = baseMapTileKey
+    baseMapProc.mapKey = baseMapTileKey
+    baseMapProc.command = Model.tileDownloadCommand(tilesDir,
+      Model.basemapDownloads(Model.viewTiles(mapViewState, yrMapWidth, yrMapHeight)),
+      userAgent, [Model.OSM_TILES], 4)
+    baseMapProc.running = true
+  }
   // Frames download in playback order, yrBatchFrames at a time; this many
   // frames (a prefix) of the key yrRadarDoneKey are on disk.
   property string yrRadarDoneKey: ""
@@ -1005,30 +1157,39 @@ Scope {
 
   function maybeComposeYrFrames() {
     if (!yrRadarActive || yrViewKey === "" || yrFramesProc.running) return
+    // Outside the Nordic area, wait for the OSM tiles too: the radar would
+    // otherwise appear floating on the plain background colour.
+    if (!yrCoverage && baseMapDoneKey !== baseMapTileKey) {
+      maybeDownloadBasemap()
+      return
+    }
     var n = yrRadar.frames.length
     var composed = yrComposedKey === yrRadarKey ? yrComposedCount : 0
     var progressive = !(yrShownValid && !yrShown.partial)
     var ready = yrRadarReadyCount >= n ? n : progressive ? yrRadarReadyCount : 0
     if (ready === 0 || ready <= composed) return
     var key = yrRadarKey + (ready < n ? "|" + ready : "")
-    var rv = Model.radarView(mapViewState)
+    var rv = Model.radarView(mapViewState, yrCoverage ? Model.YR_RADAR_ZOOM : Model.RV_RADAR_ZOOM)
     yrFramesProc.key = key
     yrFramesProc.loop = { frames: yrRadar.frames, ready: ready, partial: ready < n, base: yrRadarKey,
-                         nowIndex: yrRadar.nowIndex, viewKey: yrViewKey, key: key }
+                         nowIndex: yrRadar.nowIndex, viewKey: yrViewKey, key: key, rv: !yrCoverage }
     yrFramesProc.command = Model.frameComposeCommand(tilesDir, yrMapWidth, yrMapHeight, rv.px,
-      Model.frameComposeSpecs(yrRadarTiles, yrRadar.frames.slice(0, ready), yrViewKey))
+      Model.frameComposeSpecs(yrRadarTiles, yrRadar.frames.slice(0, ready), yrViewKey),
+      !yrCoverage, !yrCoverage)
     yrFramesProc.running = true
   }
 
   function maybeDownloadYrTiles() {
     if (!yrRadarActive || yrRadarKey === "" || !yrRadar.frames.length || yrRadarProc.running || yrRetry.running
-        || Date.now() < backoffUntil.yr) return
+        || Date.now() < backoffUntil[yrCoverage ? "yr" : "rv"] || (!yrCoverage && baseMapProc.running)) return
     if (yrRadarReadyCount < yrRadar.frames.length) {
       var from = yrRadarReadyCount
       var to = Math.min(yrRadar.frames.length, from + yrBatchFrames)
       yrRadarProc.key = yrRadarKey
       yrRadarProc.upTo = to
-      yrRadarProc.command = Model.tileDownloadCommand(tilesDir, Model.radarDownloads(yrRadarTiles, yrRadar.frames.slice(from, to)), userAgent)
+      yrRadarProc.command = Model.tileDownloadCommand(tilesDir,
+        Model.radarDownloads(yrRadarTiles, yrRadar.frames.slice(from, to)), userAgent,
+        yrCoverage ? undefined : [Model.RV_TILE_HOST])
     } else {
       maybeComposeYrFrames()
       return
@@ -1071,6 +1232,13 @@ Scope {
     function radar(): void { root.openPanelWith("radar") }
     function refresh(): void { root.refresh(true) }
     function mapZoom(step: int): void { root.setMapStep(step) }
+    // Select the map shown in the panel; `terminalWindow` pops tmaps out.
+    function visual(): void { root.setMapMode("visual") }
+    function terminal(): void {
+      root.setMapMode("terminal")
+      if (!root.anyOpen && root.shell) root.shell.summon(root.pluginId)
+    }
+    function terminalWindow(): void { root.openTerminalMap() }
     // Switch to the next or previous favourite place.
     function favorite(direction: string): void { root.stepFavorite(direction === "previous" ? -1 : 1) }
     // For scripts: "Alingsås · Klart 12° · Vind 2 m/s S · …" and "12°".
@@ -1169,7 +1337,7 @@ Scope {
         cacheFile.path = root.cacheDir + "/cache.json"
         warnFile.path = root.cacheDir + "/warnings.json"
       } else {
-        console.warn("nordic-weather: cache directory unavailable")
+        console.warn("weather-plus: cache directory unavailable")
         root.cacheLoaded = true
         root.warnStoreLoaded = true
         root.rebuild()
@@ -1213,7 +1381,7 @@ Scope {
     }
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: if (text.trim() !== "") console.warn("nordic-weather/" + fetchProc.kind + ": " + text.trim())
+      onStreamFinished: if (text.trim() !== "") console.warn("weather-plus/" + fetchProc.kind + ": " + text.trim())
     }
   }
 
@@ -1223,6 +1391,7 @@ Scope {
   FetchProcess { id: moonProc; kind: "moon" }
   FetchProcess { id: yrObsProc; kind: "yrObs" }
   FetchProcess { id: yrNowProc; kind: "yrNow" }
+  FetchProcess { id: rvMapProc; kind: "rvMap" }
   FetchProcess { id: lightningProc; kind: "lightning" }
   FetchProcess { id: warnSmhiProc; kind: "warnSmhi" }
   FetchProcess { id: warnMetProc; kind: "warnMet" }
@@ -1251,7 +1420,7 @@ Scope {
     id: yrRadarProc
     property int upTo: 0
     onFinished: (key, ok, fetched, missing) => {
-      console.log("nordic-weather: yr radar tiles, " + fetched + " fetched" + (missing ? ", " + missing + " missing" : ""))
+      console.log("weather-plus: yr radar tiles, " + fetched + " fetched" + (missing ? ", " + missing + " missing" : ""))
       if (!ok || missing > 0) {
         root.yrRetryCount++
         yrRetry.restart()
@@ -1264,11 +1433,24 @@ Scope {
     onIdle: root.maybeDownloadYrTiles()
   }
 
+  // OSM raster tiles outside the Nordic area. They are cached for 30 days;
+  // a failed batch is retried after a delay, not on every idle callback.
+  TileProcess {
+    id: baseMapProc
+    property string mapKey: ""
+    onFinished: (key, ok, fetched, missing) => {
+      console.log("weather-plus: base map tiles, " + fetched + " fetched" + (missing ? ", " + missing + " missing" : ""))
+      if (ok && missing === 0 && key === mapKey) root.baseMapDoneKey = key
+      else baseRetry.restart()
+    }
+    onIdle: root.maybeDownloadBasemap()
+  }
+
   TileProcess {
     id: yrFramesProc
     property var loop: null
     onFinished: (key, ok, total, made) => {
-      console.log("nordic-weather: yr radar frames assembled, " + made + "/" + total)
+      console.log("weather-plus: yr radar frames assembled, " + made + "/" + total)
       if (ok && made === total) {
         root.yrComposedKey = loop.base
         root.yrComposedCount = loop.ready
@@ -1309,9 +1491,56 @@ Scope {
   Process {
     id: locationSaveProc
     onExited: function(exitCode) {
-      if (exitCode !== 0) console.warn("nordic-weather: omarchy-weather-location failed (" + exitCode + ")")
+      if (exitCode !== 0) console.warn("weather-plus: omarchy-weather-location failed (" + exitCode + ")")
       locationFile.reload()
     }
+  }
+
+  Process {
+    id: terminalMapProc
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (text.trim() !== "") console.warn("weather-plus: terminal map: " + text.trim())
+    }
+  }
+
+  // The embedded braille view is a one-shot render per pan/zoom/size change,
+  // not a live terminal: no cursor, no key grabbing, no extra window.
+  Process {
+    id: terminalFrameProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.terminalFrame = text
+        root.terminalFrameBusy = false
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var msg = text.trim()
+        if (msg !== "") {
+          root.terminalFrameError = msg
+          console.warn("weather-plus: terminal frame: " + msg)
+        }
+      }
+    }
+    onRunningChanged: if (running) root.terminalFrameBusy = true
+    onExited: function(exitCode) {
+      root.terminalFrameBusy = false
+      if (exitCode !== 0 && root.terminalFrameError === "")
+        root.terminalFrameError = "renderer exited " + exitCode
+      if (root.terminalFramePending) {
+        root.terminalFramePending = false
+        root.scheduleTerminalFrame()
+      }
+    }
+  }
+
+  Timer {
+    id: terminalFrameTimer
+    interval: 180
+    onTriggered: root.requestTerminalFrame()
   }
 
   // ---------------------------------------------------------------- timers

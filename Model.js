@@ -1,5 +1,5 @@
 .pragma library
-// Pure logic for the MET Norway weather widget: request URLs, HTTP/cache
+// Pure logic for the weather widget: request URLs, HTTP/cache
 // policy, parsing, and the view model the QML binds to. No QML dependencies,
 // so `node --test tests/` exercises it directly (see module.exports below;
 // tests/load-model.js strips the pragma line, which node can't parse).
@@ -12,12 +12,12 @@
 // local wall-clock time, which comes from the JS engine's zone (the system
 // zone inside the shell, TZ=... under node).
 
-var PLUGIN_ID = "io.github.nameproof.nordic-weather"
+var PLUGIN_ID = "weather-plus"
 // Identifies us to MET and yr.no (MET's terms ask for it): id and version
 // from the manifest the shell hands the service, plus where to reach us.
 function userAgent(manifest) {
   var version = manifest && manifest.version ? manifest.version : "dev"
-  return PLUGIN_ID + "/" + version + " github.com/nameproof/nordic-weather"
+  return PLUGIN_ID + "/" + version + " github.com/nameproof/weather-plus"
 }
 var MET_BASE = "https://api.met.no/weatherapi"
 var HOUR_MS = 3600 * 1000
@@ -84,6 +84,7 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["en timme", "1½ timme", "två timmar"],
     radar: "Radar",
+    terminalMap: "Terminal",
     radarLoading: "Hämtar radar…",
     radarNow: "Nu",
     radarFrom: "Radar från {time}",
@@ -142,6 +143,7 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["en time", "1½ time", "to timer"],
     radar: "Radar",
+    terminalMap: "Terminal",
     radarLoading: "Henter radar…",
     radarNow: "Nå",
     radarFrom: "Radar fra {time}",
@@ -199,6 +201,7 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["en time", "1½ time", "to timer"],
     radar: "Radar",
+    terminalMap: "Terminal",
     radarLoading: "Henter radar…",
     radarNow: "Nu",
     radarFrom: "Radar fra {time}",
@@ -259,6 +262,7 @@ var STRINGS = {
     nowcastMinutes: "{n} min kuluttua",
     nowcastHours: ["tunnin kuluttua", "1½ tunnin kuluttua", "kahden tunnin kuluttua"],
     radar: "Tutka",
+    terminalMap: "Terminaali",
     radarLoading: "Ladataan tutkaa…",
     radarNow: "Nyt",
     radarFrom: "Tutka klo {time}",
@@ -316,6 +320,7 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["an hour", "1½ hours", "two hours"],
     radar: "Radar",
+    terminalMap: "Terminal",
     radarLoading: "Loading radar…",
     radarNow: "Now",
     radarFrom: "Radar from {time}",
@@ -575,6 +580,7 @@ function cappedCurl(args) {
 // Throttling is per service.
 function requestService(kind) {
   return kind === "yrObs" || kind === "yrNow" || kind === "lightning" ? "yr"
+    : kind === "rvMap" ? "rv"
     : kind === "warnSmhi" ? "smhi" : kind === "warnFmiRss" || kind === "warnFmiAtom" ? "fmi" : "met"
 }
 
@@ -1615,7 +1621,7 @@ function buildView(input) {
     moon: buildMoon(input.moon, nowMs, lang),
     // Not tied to the forecast: shown as soon as the location is known.
     warnings: buildWarnings(input.warnings, nowMs, lang),
-    attribution: "\uf004 MET Norway"  // nf-fa-heart
+    attribution: "\uf004 Weather Plus"  // nf-fa-heart
   }
   var forecast = input.forecast
   if (!forecast || !forecast.steps.length) return view
@@ -2386,13 +2392,24 @@ var YR_RADAR_OBS_INDEX = YR_TILES + "/api/precipitation-observations/available.j
 var YR_RADAR_NOWCAST_INDEX = YR_TILES + "/api/precipitation-nowcast/available.json"
 // The radar tiles stop at zoom 6; at 7 they are drawn scaled up.
 var YR_RADAR_ZOOM = 6
+// Outside yr.no's Nordic coverage the radar comes from RainViewer's public
+// Weather Maps API: global, no key, past scans every 10 min. Its free terms
+// ask for a credit (Panel.qml) and allow zoom 7 at most; there is no nowcast.
+var RV_RADAR_INDEX = "https://api.rainviewer.com/public/weather-maps.json"
+var RV_TILE_HOST = "https://tilecache.rainviewer.com"
+var RV_RADAR_ZOOM = 7
+// Outside the Nordic area the base map is fetched from OSM's standard tile
+// server, cached for 30 days, with our own User-Agent and visible credit.
+var OSM_TILES = "https://tile.openstreetmap.org"
 var MAP_TILE_PX = 256
 // Pixels per base-map tile file, per zoom: twice the largest drawn size, so
 // tiles stay sharp at monitor scale 2 (zoom 5 is drawn at most 196 px). As
 // TILE_FILE_PX in scripts/build-basemap.py.
 var MAP_TILE_FILE_PX = { 5: 392, 6: 512, 7: 512 }
-// Credited after MET Norway, under the radar map.
+// Credited after the app name, under the radar map.
 var MAP_ATTRIBUTION = " · OpenStreetMap · yr.no"
+// RainViewer's public API requires this exact credit.
+var RV_ATTRIBUTION = " · OpenStreetMap · Weather data by RainViewer"
 // Zoom steps: which tiles, drawn at how many px per tile. Step 1 draws the
 // zoom-6 tiles at 181 px (≈ zoom 5.5: shrinking keeps them sharp). Across
 // the 659 px map: ≈1700 km, 1200 km, 850 km, 425 km. Their zooms are the
@@ -2411,10 +2428,20 @@ var MAP_DEFAULT_STEP = 1
 // with COVERAGE in scripts/build-basemap.py.
 var RADAR_COVERAGE = { west: 0.5, south: 54.2, east: 35.5, north: 72.8 }
 
-// The coverage box in tile units at zoom z.
-function coverageTiles(z) {
-  var nw = worldTile(RADAR_COVERAGE.north, RADAR_COVERAGE.west, z)
-  var se = worldTile(RADAR_COVERAGE.south, RADAR_COVERAGE.east, z)
+// Whether yr.no's radar covers a place. Everywhere else uses RainViewer and
+// an online base map, with no clamping to the Nordic box.
+function inYrCoverage(lat, lon) {
+  return isNum(lat) && isNum(lon) && lat >= RADAR_COVERAGE.south && lat <= RADAR_COVERAGE.north
+    && lon >= RADAR_COVERAGE.west && lon <= RADAR_COVERAGE.east
+}
+
+// The coverage box in tile units at zoom z. `bounds` null means no box at all
+// (the view follows the chosen place anywhere in the world).
+function coverageTiles(z, bounds) {
+  var c = bounds === undefined ? RADAR_COVERAGE : bounds
+  if (!c) return null
+  var nw = worldTile(c.north, c.west, z)
+  var se = worldTile(c.south, c.east, z)
   return { x0: nw.x, y0: nw.y, x1: se.x, y1: se.y }
 }
 
@@ -2428,22 +2455,23 @@ function clampCenter(c, lo, hi, half) {
 // What a width×height map shows at a zoom step:
 //   { z, px, left, top, markerX, markerY, minPop }
 // left/top: integer world-pixel offset of the view (world pixels = tile
-// units × px). The overview frames the whole coverage; closer steps centre
-// on the location, shifted as needed to stay inside the coverage, so the
-// marker is not always in the middle.
+// units × px). With `bounds` (default: the Nordic radar coverage) the
+// overview frames the whole box and closer steps centre on the location,
+// shifted as needed to stay inside it. With null bounds the view simply
+// centres on the chosen place, wherever in the world it is.
 // Boxes smaller than this (a panel mid-layout) get no view at all.
 var MAP_MIN_BOX_PX = 64
 
-function mapView(step, lat, lon, width, height) {
+function mapView(step, lat, lon, width, height, bounds) {
   if (!(width >= MAP_MIN_BOX_PX && height >= MAP_MIN_BOX_PX) || !isNum(lat) || !isNum(lon)) return null
   var s = MAP_ZOOM_STEPS[clampMapStep(step)]
-  var b = coverageTiles(s.z)
+  var b = coverageTiles(s.z, bounds)
   var px = s.overview
-    ? Math.max(1, Math.min(MAP_TILE_PX, Math.floor(Math.min(width / (b.x1 - b.x0), height / (b.y1 - b.y0)))))
+    ? (b ? Math.max(1, Math.min(MAP_TILE_PX, Math.floor(Math.min(width / (b.x1 - b.x0), height / (b.y1 - b.y0))))) : MAP_TILE_PX)
     : s.px
   var loc = worldTile(lat, lon, s.z)
-  var cx = s.overview ? (b.x0 + b.x1) / 2 : clampCenter(loc.x, b.x0, b.x1, width / px / 2)
-  var cy = s.overview ? (b.y0 + b.y1) / 2 : clampCenter(loc.y, b.y0, b.y1, height / px / 2)
+  var cx = s.overview ? (b ? (b.x0 + b.x1) / 2 : loc.x) : (b ? clampCenter(loc.x, b.x0, b.x1, width / px / 2) : loc.x)
+  var cy = s.overview ? (b ? (b.y0 + b.y1) / 2 : loc.y) : (b ? clampCenter(loc.y, b.y0, b.y1, height / px / 2) : loc.y)
   var left = Math.round(cx * px - width / 2)
   var top = Math.round(cy * px - height / 2)
   return { z: s.z, px: px, left: left, top: top,
@@ -2456,11 +2484,13 @@ function clampMapStep(step) {
   return Math.max(0, Math.min(MAP_ZOOM_STEPS.length - 1, n))
 }
 
-// Radar tiles for a view: their zoom (≤ 6) and px per radar tile. They share
-// the view's world-pixel space, so left/top stay the same.
-function radarView(view) {
+// Radar tiles for a view: their zoom and px per radar tile. They share the
+// view's world-pixel space, so left/top stay the same. yr.no stops at zoom 6;
+// RainViewer serves zoom 7, which keeps the closest step sharp.
+function radarView(view, maxZoom) {
   if (!view) return null
-  var z = Math.min(view.z, YR_RADAR_ZOOM)
+  var cap = isNum(maxZoom) ? maxZoom : YR_RADAR_ZOOM
+  var z = Math.min(view.z, cap)
   return { z: z, px: view.px * Math.pow(2, view.z - z), left: view.left, top: view.top }
 }
 
@@ -2471,9 +2501,28 @@ function mapTileDecodePx(tile, dpr) {
   return Math.min(Math.ceil(tile.size * scale), MAP_TILE_FILE_PX[tile.z])
 }
 
-// Base map tile, relative to the plugin folder.
+// Base map tile, relative to the plugin folder (the shipped Nordic masks).
 function mapTilePath(tile) {
   return "map/tiles/" + tile.z + "/" + tile.x + "/" + tile.y + ".webp"
+}
+
+// Worldwide base map: OSM's standard raster tiles, cached next to the radar
+// tiles. The cache is pruned after 30 days, so views never need a prefetch.
+function basemapTileFile(tile) {
+  return "b_" + tile.z + "_" + tile.x + "_" + tile.y + ".png"
+}
+
+function basemapDownloads(tiles) {
+  var out = []
+  for (var i = 0; i < tiles.length; i++) {
+    var t = tiles[i]
+    out.push({ url: OSM_TILES + "/" + t.z + "/" + t.x + "/" + t.y + ".png", file: basemapTileFile(t) })
+  }
+  return out
+}
+
+function basemapTileUrl(dir, tile) {
+  return fileUrl(dir + "/" + basemapTileFile(tile))
 }
 
 // Position in tile units at zoom z.
@@ -2517,15 +2566,20 @@ function viewTiles(view, width, height) {
   return tiles
 }
 
-// An index may only refer back to yr.no's HTTPS tile origin. Check again
-// when building a download command, including for older cached indexes.
-function isTileUrl(url) {
-  return typeof url === "string" && url.length <= 1024 && url.indexOf(YR_TILES + "/") === 0
-    && !/[\x00-\x20\x7f\\]/.test(url)
+// A tile URL may only refer back to one of our fixed HTTPS origins, never to
+// a host or path an index happens to supply. Check again when building a
+// download command, including for older cached indexes. Origins default to
+// yr.no, so callers handling other sources pass them explicitly.
+function isTileUrl(url, origins) {
+  if (typeof url !== "string" || url.length > 1024 || /[\x00-\x20\x7f\\]/.test(url)) return false
+  var list = origins === undefined ? [YR_TILES] : (origins instanceof Array ? origins : [origins])
+  for (var i = 0; i < list.length; i++) if (url.indexOf(list[i] + "/") === 0) return true
+  return false
 }
 
 function tileUrl(template, z, x, y) {
-  return isTileUrl(template) ? template.replace("{z}", z).replace("{x}", x).replace("{y}", y) : ""
+  return isTileUrl(template, [YR_TILES, RV_TILE_HOST])
+    ? template.replace("{z}", z).replace("{x}", x).replace("{y}", y) : ""
 }
 
 // Cache file name of a radar tile of a frame ({ timeMs, runId, forecast }).
@@ -2541,7 +2595,9 @@ function radarTileFile(tile, frame) {
 // keyed by time alone and stays cached across updates: only the newest
 // observation and the new forecast need fetching.
 function radarFrameId(frame) {
-  return (frame.forecast && frame.runId ? frame.runId + "_" : "") + frame.timeMs
+  // RainViewer scans are on a different timeline from yr.no's 5-minute
+  // frames; the prefix keeps their cache files apart when both are open.
+  return (frame.rv ? "rv" : "") + (frame.forecast && frame.runId ? frame.runId + "_" : "") + frame.timeMs
 }
 
 // Each run's id, from a tile URL template.
@@ -2583,6 +2639,37 @@ function parseTileIndex(text, nowMs) {
   return out
 }
 
+// RainViewer's index → the same frame shape parseTileIndex produces, with a
+// URL template restricted to our fixed host and plain radar paths. Anything
+// else in the response (other layers, other hosts, future times) is ignored.
+var MAX_RAINVIEWER_FRAMES = 24
+
+function parseRainViewerIndex(text, nowMs) {
+  if (!isNum(nowMs)) nowMs = Date.now()
+  var data = parseJson(text)
+  if (!data || data.host !== RV_TILE_HOST || !data.radar || !(data.radar.past instanceof Array)
+      || data.radar.past.length > MAX_RAINVIEWER_FRAMES) return []
+  var out = [], seen = {}
+  for (var i = 0; i < data.radar.past.length; i++) {
+    var f = data.radar.past[i]
+    if (!f || !isNum(f.time) || !(f.time > 0) || typeof f.path !== "string" || f.path.length > 64
+        || !/^\/v2\/radar\/[0-9a-f]{6,32}$/.test(f.path)) continue
+    var ms = Math.round(f.time * 1000)
+    if (seen[ms] || Math.abs(ms - nowMs) > RADAR_WINDOW_MS) continue
+    seen[ms] = true
+    out.push({ timeMs: ms, template: RV_TILE_HOST + f.path + "/256/{z}/{x}/{y}/2/1_1.png", rv: true })
+  }
+  out.sort(function(a, b) { return a.timeMs - b.timeMs })
+  return out
+}
+
+// RainViewer has past scans only: the newest one is "now" on the ruler.
+function rainViewerFrames(text, nowMs) {
+  var frames = parseRainViewerIndex(text, nowMs)
+  for (var i = 0; i < frames.length; i++) frames[i].forecast = false
+  return { frames: frames, nowIndex: frames.length - 1 }
+}
+
 // How long ago our copy of the radar index may have been fetched for its
 // loop to be shown. An older copy (the computer slept, the network is
 // down) is worse than an empty map: it looks current but isn't. What
@@ -2605,9 +2692,15 @@ function radarUsable(radar, nowMs, awaiting, fetchedMs) {
 // A note when frames are missing from yr.no's loop (neighbours more than
 // 1.5 steps apart, e.g. an outage), so the jumps in time aren't taken for a
 // bug; "" otherwise.
-function radarGapNote(frames, lang) {
+function radarGapNote(frames, lang, stepMs) {
+  // RainViewer's scans are 10 min apart; the note names the right provider.
+  var rv = isNum(stepMs) && stepMs > 0
+  var step = rv ? stepMs : 5 * 60000
   for (var i = 1; i < (frames || []).length; i++)
-    if (frames[i].timeMs - frames[i - 1].timeMs > 1.5 * 5 * 60000) return strings(lang).radarGaps
+    if (frames[i].timeMs - frames[i - 1].timeMs > 1.5 * step) {
+      var note = strings(lang).radarGaps
+      return rv ? note.replace(/yr\.no/, "RainViewer") : note
+    }
   return ""
 }
 
@@ -2745,6 +2838,14 @@ function radarFrameFile(frame, viewKey) {
   return "f_" + radarFrameId(frame) + "_" + viewKey + ".png"
 }
 
+// RainViewer's tiles carry their own no-data mask in the alpha channel,
+// while radar.frag expects the white mask yr.no paints into its opaque
+// tiles. One mask per frame (from the assembled frame's alpha) is written
+// beside it, so the same shader works for both sources.
+function radarCoverageFile(frame, viewKey) {
+  return "c_" + radarFrameId(frame) + "_" + viewKey + ".png"
+}
+
 // A file:// URL for an absolute path, each segment encoded, so a "#" or "?"
 // in a folder name stays part of the path.
 function fileUrl(path) {
@@ -2766,23 +2867,25 @@ function frameComposeSpecs(radarTiles, frames, viewKey) {
   return specs
 }
 
-// Assemble missing frames (4 at a time) on a black background, like the
-// tiles themselves, scaling tiles to the view's tile size. A frame with a
-// tile missing is left out rather than drawn with a hole. Only decode PNG
-// tiles of at most 256x256, with a bounded canvas and pixel cache. Temporary
-// output lives in a fresh private directory, never a planted .part link.
-// Frames and work folders older than 2 h are pruned first, so a frame
-// still wanted is assembled again rather than counted and then deleted.
+// Assemble missing frames (4 at a time) on black (yr.no's opaque tiles) or
+// on transparency (RainViewer's RGBA tiles, over the base map), scaling tiles
+// to the view's tile size. A frame with a tile missing is left out rather
+// than drawn with a hole. Only decode PNG tiles of at most 256x256, with a
+// bounded canvas and pixel cache. Temporary output lives in a fresh private
+// directory, never a planted .part link. Frames and work folders older than
+// 2 h are pruned first, so a frame still wanted is assembled again rather
+// than counted and then deleted. With `coverage`, a white-outside mask is
+// written beside each frame from its alpha (RainViewer), for radar.frag.
 // Prints "<frames> <frames on disk>".
-function frameComposeCommand(dir, width, height, tilePx, specs) {
+function frameComposeCommand(dir, width, height, tilePx, specs, transparent, coverage) {
   if (!(width >= 1 && width <= 1024 && height >= 1 && height <= 1024 && tilePx >= 1 && tilePx <= 512))
     return ["false"]
   var script = 'set -euo pipefail\n'
-    + 'dir=$1; w=$2; h=$3; px=$4; cache=${dir%/*}; shift 4\n'
+    + 'dir=$1; w=$2; h=$3; px=$4; bg=$5; fmt=$6; cov=$7; cache=${dir%/*}; shift 7\n'
     + cacheGuardScript()
     + [
       'mkdir -p -- "$dir"',
-      'find "$dir" -maxdepth 1 -name "f_*.png" -mmin +120 -delete 2>/dev/null || true',
+      'find "$dir" -maxdepth 1 \\( -name "f_*.png" -o -name "c_*.png" \\) -mmin +120 -delete 2>/dev/null || true',
       'find "$dir" -maxdepth 1 -type d -name ".nw-frames.*" -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true',
       'work=$(mktemp -d "$dir/.nw-frames.XXXXXXXX")',
       'trap \'rm -rf -- "$work"\' EXIT',
@@ -2790,8 +2893,9 @@ function frameComposeCommand(dir, width, height, tilePx, specs) {
       '  local IFS="|"; local parts; read -ra parts <<< "$1"',
       '  [[ ${parts[0]} =~ ^f_[[:alnum:]_-]+[.]png$ ]] || return 1',
       '  local out="$dir/${parts[0]}" tmp="$work/${parts[0]}"',
+      '  local covOut="$dir/c_${parts[0]:2}" covTmp="$work/c_${parts[0]:2}"',
       '  [[ -f $out && -s $out && ! -L $out ]] && return 0',
-      '  local args=(-size "${w}x${h}" xc:black) p f l t',
+      '  local args=(-size "${w}x${h}" "xc:$bg") p f l t',
       '  for p in "${parts[@]:1}"; do',
       '    IFS=: read -r f l t <<< "$p"',
       '    [[ $f =~ ^r_[[:alnum:]_-]+[.]png$ ]] || return 1',
@@ -2802,8 +2906,17 @@ function frameComposeCommand(dir, width, height, tilePx, specs) {
       '  done',
       '  magick -limit thread 1 -limit time 10 -limit width 1024 -limit height 1024 \\',
       '    -limit memory 128MiB -limit map 0 -limit disk 0 -limit list-length 2 \\',
-      '    "${args[@]}" -define png:compression-level=1 "PNG24:$tmp" 2>/dev/null \\',
-      '    && mv -fT -- "$tmp" "$out" || rm -f -- "$tmp"',
+      '    "${args[@]}" -define png:compression-level=1 "${fmt}:$tmp" 2>/dev/null \\',
+      '    || { rm -f -- "$tmp" "$covTmp"; return 1; }',
+      '  if [[ $cov == 1 ]]; then',
+      '    # White outside the radar (transparent in the frame), black inside.',
+      '    magick -limit thread 1 -limit width 1024 -limit height 1024 \\',
+      '      -limit memory 128MiB -limit map 0 -limit disk 0 "$tmp" \\',
+      '      -alpha extract -negate -alpha off PNG24:"$covTmp" 2>/dev/null \\',
+      '      || { rm -f -- "$tmp" "$covTmp"; return 1; }',
+      '  fi',
+      '  mv -fT -- "$tmp" "$out"',
+      '  [[ $cov != 1 ]] || mv -fT -- "$covTmp" "$covOut"',
       '}',
       'n=0',
       'for spec in "$@"; do compose "$spec" & n=$((n + 1)); if (( n % 4 == 0 )); then wait; fi; done',
@@ -2812,7 +2925,9 @@ function frameComposeCommand(dir, width, height, tilePx, specs) {
       'for spec in "$@"; do [[ -f $dir/${spec%%|*} && -s $dir/${spec%%|*} && ! -L $dir/${spec%%|*} ]] && made=$((made + 1)); done',
       'echo "$# $made"'
     ].join("\n") + "\n"
-  return ["bash", "-c", script, "bash", dir, String(width), String(height), String(tilePx)].concat(specs)
+  return ["bash", "-c", script, "bash", dir, String(width), String(height), String(tilePx),
+          transparent ? "none" : "black", transparent ? "PNG32" : "PNG24",
+          coverage && transparent ? "1" : "0"].concat(specs)
 }
 
 // Place labels for a map view. places.json names its columns in `fields`:
@@ -2866,7 +2981,7 @@ function mapLabels(places, view, width, height, lang, charPx, markerName) {
 // Parents above the plugin root may still be redirected by a dotfiles setup.
 function cacheGuardScript() {
   return 'if [[ -L $cache || -L $dir || ( -e $cache && ! -d $cache ) || ( -e $dir && ! -d $dir ) ]]; then\n'
-    + '  echo "nordic-weather: refusing a linked or invalid cache directory" >&2; exit 1\n'
+    + '  echo "weather-plus: refusing a linked or invalid cache directory" >&2; exit 1\n'
     + 'fi\n'
 }
 
@@ -2876,33 +2991,35 @@ function cacheSetupCommand(cacheDir, settingsDir) {
   return ["bash", "-c", script, "bash", cacheDir, settingsDir]
 }
 
-// Fetch the tiles that aren't cached yet (24 at a time over HTTP/2: the
-// tiles are ~3 KB, so request latency limits, not bandwidth; 24 gives
-// ≈180–250 tiles/s, 12 ≈130–180, and 48 is slower again) into a fresh
+// Fetch the tiles that aren't cached yet (24 at a time over HTTP/2 by
+// default: the tiles are ~3 KB, so latency limits, not bandwidth; OSM's
+// base-map tiles ask for a lower parallelMax) into a fresh
 // private folder, then move each finished tile into place: a failed
 // transfer never leaves a broken tile, and a planted link is replaced, not
-// written through. A URL that isn't a yr.no tile (isTileUrl) is skipped.
+// written through. A URL outside `origins` (default: yr.no) is skipped.
 // A file-size limit (ulimit -f) holds each tile to MAX_TILE_BYTES: a write
 // past it fails that transfer (SIGXFSZ is ignored, so it doesn't kill
-// curl), and --remove-on-error drops the partial file. Tiles, .part files
-// and work folders older than 2 h are pruned first, so a tile still wanted
-// is fetched again rather than counted and then deleted.
+// curl), and --remove-on-error drops the partial file. Radar tiles, .part
+// files and work folders older than 2 h are pruned first; OSM base-map tiles
+// (b_*) are kept 30 days, per OSM's tile policy, so a tile still wanted is
+// fetched again rather than counted and then deleted.
 // Prints "<fetched> <missing>": fetched counts the tiles downloaded, missing
 // those still not on disk afterwards (failed, or listed in the index before
-// yr.no published them).
-function tileDownloadCommand(dir, downloads, agent) {
+// the radar published them).
+function tileDownloadCommand(dir, downloads, agent, origins, parallelMax) {
   var script = 'set -euo pipefail\n'
-    + 'dir=$1; ua=$2; max=$3; cache=${dir%/*}; shift 3\n'
+    + 'dir=$1; ua=$2; max=$3; par=$4; cache=${dir%/*}; shift 4\n'
     + cacheGuardScript()
     + [
       'mkdir -p -- "$dir"',
       'find "$dir" -maxdepth 1 \\( -name "r_*.png" -o -name "r_*.png.part" \\) -mmin +120 -delete 2>/dev/null || true',
+      'find "$dir" -maxdepth 1 \\( -name "b_*.png" -o -name "b_*.png.part" \\) -mtime +30 -delete 2>/dev/null || true',
       'find "$dir" -maxdepth 1 -type d -name ".nw-tiles.*" -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true',
       'work=$(mktemp -d "$dir/.nw-tiles.XXXXXXXX")',
       'trap \'rm -rf -- "$work"\' EXIT',
       'args=(); parts=(); files=(); fetched=0',
       'while (( $# >= 2 )); do',
-      '  [[ $2 =~ ^r_[[:alnum:]_-]+[.]png$ ]] || exit 1',
+      '  [[ $2 =~ ^[rb]_[[:alnum:]_-]+[.]png$ ]] || exit 1',
       '  files+=("$2")',
       '  if [[ -n $1 && ! ( -f $dir/$2 && -s $dir/$2 && ! -L $dir/$2 ) ]]; then',
       '    args+=(-o "$work/$2" --url "$1"); parts+=("$2")',
@@ -2911,7 +3028,7 @@ function tileDownloadCommand(dir, downloads, agent) {
       'done',
       'if (( ${#parts[@]} )); then',
       '  (trap "" XFSZ; ulimit -f $((max / 1024)) || exit 1',
-      '   exec curl -q --proto =https --globoff -sS --fail --parallel --parallel-max 24 --max-time 60 --remove-on-error \\',
+      '   exec curl -q --proto =https --globoff -sS --fail --parallel --parallel-max "$par" --max-time 60 --remove-on-error \\',
       '     -A "$ua" "${args[@]}") 2>/dev/null || true',
       '  for f in "${parts[@]}"; do',
       '    if [[ -s $work/$f ]]; then mv -fT -- "$work/$f" "$dir/$f"; fetched=$((fetched + 1)); fi',
@@ -2921,10 +3038,109 @@ function tileDownloadCommand(dir, downloads, agent) {
       'for f in "${files[@]}"; do [[ -f $dir/$f && -s $dir/$f && ! -L $dir/$f ]] || missing=$((missing + 1)); done',
       'echo "$fetched $missing"'
     ].join("\n") + "\n"
-  var cmd = ["bash", "-c", script, "bash", dir, agent, String(MAX_TILE_BYTES)]
+  var par = isNum(parallelMax) && parallelMax >= 1 ? Math.min(24, Math.floor(parallelMax)) : 24
+  var cmd = ["bash", "-c", script, "bash", dir, agent, String(MAX_TILE_BYTES), String(par)]
   for (var i = 0; i < downloads.length; i++)
-    cmd.push(isTileUrl(downloads[i].url) ? downloads[i].url : "", downloads[i].file)
+    cmd.push(isTileUrl(downloads[i].url, origins) ? downloads[i].url : "", downloads[i].file)
   return cmd
+}
+
+// Optional companion: open tmaps' braille OSM map in a terminal, centred on
+// the chosen place. tmaps has no --lat/--lon flag; its TUI reads a saved view
+// and uses TMAPS_CONFIG, so we give it an isolated config/state/cache under
+// our own cache and write that view first. It is the *base* map only: the
+// precipitation layers stay in the QML map. Coordinates arrive as argv and
+// are validated as numbers before they reach TOML or a command line; the
+// terminal emulator is chosen from a fixed allow-list.
+function terminalMapCommand(latitude, longitude, zoom, geometry, appId) {
+  // Optional geometry is the radar box's global pixel rect; foot is launched
+  // with a unique app-id so Hyprland can float and place just that window.
+  var g = geometry || {}
+  var id = /^weather-plus-tmaps-[0-9]+-[0-9]+$/.test(String(appId || ""))
+    ? appId
+    : "weather-plus-tmaps-" + Date.now() + "-" + Math.floor(Math.random() * 1e6)
+  var script = 'set -euo pipefail\n'
+    + 'lat=$1; lon=$2; zoom=$3; x=$4; y=$5; w=$6; h=$7; app_id=$8\n'
+    + '[[ $lat =~ ^-?[0-9]+([.][0-9]+)?$ && $lon =~ ^-?[0-9]+([.][0-9]+)?$'
+    + ' && $zoom =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "weather-plus: invalid map coordinates" >&2; exit 1; }\n'
+    + "awk -v a=\"$lat\" -v b=\"$lon\" -v z=\"$zoom\" 'BEGIN{exit !(a>=-90 && a<=90 && b>=-180 && b<=180 && z>=0 && z<=20)}' \\\n"
+    + '  || { echo "weather-plus: map coordinates out of range" >&2; exit 1; }\n'
+    + '[[ $x =~ ^-?[0-9]+$ && $y =~ ^-?[0-9]+$ && $w =~ ^[0-9]+$ && $h =~ ^[0-9]+$'
+    + ' && $app_id =~ ^weather-plus-tmaps-[0-9]+-[0-9]+$ ]]'
+    + ' || { echo "weather-plus: invalid map window geometry" >&2; exit 1; }\n'
+    + 'tmaps_bin=$(command -v tmaps || true)\n'
+    + '[[ -n $tmaps_bin ]] || { echo "weather-plus: tmaps is not installed (see README)" >&2; exit 3; }\n'
+    + 'root=${XDG_CACHE_HOME:-$HOME/.cache}/weather-plus; dir="$root/terminal-map"; cache=$root\n'
+    + cacheGuardScript()
+    + 'mkdir -p -- "$dir/xdg-state/tmaps" "$dir/xdg-cache"\n'
+    + 'config="$dir/config.toml"; view="$dir/xdg-state/tmaps/view.toml"\n'
+    + 'tmp=$(mktemp "$dir/.weather-map-config.XXXXXXXX")\n'
+    + 'trap \'rm -f -- "$tmp"\' EXIT\n'
+    + 'printf \'lang = "en-US"\\ntheme = "dark"\\n\\n[places]\\nhome = "%s,%s"\\n\' "$lat" "$lon" > "$tmp"\n'
+    + 'mv -fT -- "$tmp" "$config"\n'
+    + 'tmp=$(mktemp "$dir/.weather-map-view.XXXXXXXX")\n'
+    + 'printf \'lat = %s\\nlon = %s\\nzoom = %s\\n\' "$lat" "$lon" "$zoom" > "$tmp"\n'
+    + 'mv -fT -- "$tmp" "$view"\n'
+    + 'export TMAPS_CONFIG="$config" XDG_STATE_HOME="$dir/xdg-state" XDG_CACHE_HOME="$dir/xdg-cache"\n'
+    + 'term=${WEATHER_PLUS_TERMINAL:-}\n'
+    + 'if [[ -z $term ]]; then\n'
+    + '  for candidate in foot kitty alacritty ghostty wezterm xterm x-terminal-emulator; do\n'
+    + '    if command -v "$candidate" >/dev/null 2>&1; then term=$candidate; break; fi\n'
+    + '  done\n'
+    + 'fi\n'
+    + '[[ -n $term ]] || { echo "weather-plus: no supported terminal found" >&2; exit 4; }\n'
+    + 'case $term in\n'
+    + '  foot)\n'
+    + '    if (( w > 0 && h > 0 )); then foot --app-id="$app_id" --window-size-pixels="${w}x${h}" "$tmaps_bin" &\n'
+    + '    else foot --app-id="$app_id" "$tmaps_bin" & fi ;;\n'
+    + '  kitty) kitty --title="$app_id" "$tmaps_bin" & ;;\n'
+    + '  alacritty) alacritty --title "$app_id" -e "$tmaps_bin" & ;;\n'
+    + '  ghostty) ghostty --title="$app_id" -e "$tmaps_bin" & ;;\n'
+    + '  wezterm) wezterm start -- "$tmaps_bin" & ;;\n'
+    + '  xterm|x-terminal-emulator) "$term" -T "$app_id" -e "$tmaps_bin" & ;;\n'
+    + '  *) echo "weather-plus: unsupported terminal: $term" >&2; exit 4 ;;\n'
+    + 'esac\n'
+    + 'if [[ $term == foot && -n ${BASH_VERSION:-} ]] && command -v hyprctl >/dev/null && command -v jq >/dev/null; then\n'
+    + '  if (( w > 0 && h > 0 )); then\n'
+    + '    addr=""\n'
+    + '    for ((i=0; i<40; i++)); do\n'
+    + '      addr=$(hyprctl clients -j 2>/dev/null | jq -r --arg c "$app_id" \'[.[] | select((.class // "") == $c) | .address][0] // empty\' || true)\n'
+    + '      [[ -n $addr ]] && break\n'
+    + '      sleep 0.1\n'
+    + '    done\n'
+    + '    if [[ -n $addr ]]; then\n'
+    + '      hyprctl dispatch setfloating "class:$app_id" >/dev/null 2>&1 || true\n'
+    + '      hyprctl dispatch resizewindowpixel exact "$w" "$h","class:$app_id" >/dev/null 2>&1 || true\n'
+    + '      hyprctl dispatch movewindowpixel exact "$x" "$y","class:$app_id" >/dev/null 2>&1 || true\n'
+    + '    fi\n'
+    + '  fi\n'
+    + 'fi\n'
+    + 'wait\n'
+  return ["bash", "-c", script, "bash", String(latitude), String(longitude), String(zoom),
+    String(g.x || 0), String(g.y || 0), String(g.width || 0), String(g.height || 0), id]
+}
+
+// Render one braille frame for the map embedded in the panel. The Rust helper
+// uses TerminalMap's SDK; this script only validates argv and isolates its
+// vector-tile cache under our own cache directory.
+function terminalFrameCommand(latitude, longitude, zoom, cols, rows) {
+  var script = 'set -euo pipefail\n'
+    + 'lat=$1; lon=$2; zoom=$3; cols=$4; rows=$5\n'
+    + '[[ $lat =~ ^-?[0-9]+([.][0-9]+)?$ && $lon =~ ^-?[0-9]+([.][0-9]+)?$'
+    + ' && $zoom =~ ^[0-9]+([.][0-9]+)?$ && $cols =~ ^[0-9]+$ && $rows =~ ^[0-9]+$ ]]'
+    + ' || { echo "weather-plus: invalid terminal map view" >&2; exit 1; }\n'
+    + "awk -v a=\"$lat\" -v b=\"$lon\" -v z=\"$zoom\" -v c=\"$cols\" -v r=\"$rows\""
+    + " 'BEGIN{exit !(a>=-90 && a<=90 && b>=-180 && b<=180 && z>=0 && z<=20 && c>=10 && c<=400 && r>=5 && r<=300)}' \\\n"
+    + '  || { echo "weather-plus: terminal map view out of range" >&2; exit 1; }\n'
+    + 'frame_bin=$(command -v weather-plus-terminalmap-frame || true)\n'
+    + '[[ -n $frame_bin ]] || { echo "weather-plus: terminal map renderer is not installed (see README)" >&2; exit 3; }\n'
+    + 'root=${XDG_CACHE_HOME:-$HOME/.cache}/weather-plus; dir="$root/terminal-frame"; cache=$root\n'
+    + cacheGuardScript()
+    + 'mkdir -p -- "$dir/cache"\n'
+    + 'export XDG_CACHE_HOME="$dir/cache"\n'
+    + 'exec timeout 60s "$frame_bin" "$lat" "$lon" "$zoom" "$cols" "$rows"\n'
+  return ["bash", "-c", script, "bash", String(latitude), String(longitude), String(zoom),
+    String(cols), String(rows)]
 }
 
 // One line for scripts (`omarchy-shell omarchy.weather summary`):
@@ -2961,18 +3177,27 @@ if (typeof module !== "undefined") {
     YR_RADAR_OBS_INDEX: YR_RADAR_OBS_INDEX,
     YR_RADAR_NOWCAST_INDEX: YR_RADAR_NOWCAST_INDEX,
     YR_RADAR_ZOOM: YR_RADAR_ZOOM,
+    RV_RADAR_INDEX: RV_RADAR_INDEX,
+    RV_TILE_HOST: RV_TILE_HOST,
+    RV_RADAR_ZOOM: RV_RADAR_ZOOM,
+    OSM_TILES: OSM_TILES,
     MAP_TILE_PX: MAP_TILE_PX,
     MAP_TILE_FILE_PX: MAP_TILE_FILE_PX,
     mapTileDecodePx: mapTileDecodePx,
     MAP_ATTRIBUTION: MAP_ATTRIBUTION,
+    RV_ATTRIBUTION: RV_ATTRIBUTION,
     MAP_ZOOM_STEPS: MAP_ZOOM_STEPS,
     MAP_DEFAULT_STEP: MAP_DEFAULT_STEP,
     clampMapStep: clampMapStep,
     RADAR_COVERAGE: RADAR_COVERAGE,
+    inYrCoverage: inYrCoverage,
     coverageTiles: coverageTiles,
     mapView: mapView,
     radarView: radarView,
     mapTilePath: mapTilePath,
+    basemapTileFile: basemapTileFile,
+    basemapDownloads: basemapDownloads,
+    basemapTileUrl: basemapTileUrl,
     mapLabels: mapLabels,
     worldTile: worldTile,
     viewTiles: viewTiles,
@@ -2985,6 +3210,8 @@ if (typeof module !== "undefined") {
     radarDelayNote: radarDelayNote,
     radarGapNote: radarGapNote,
     parseTileIndex: parseTileIndex,
+    parseRainViewerIndex: parseRainViewerIndex,
+    rainViewerFrames: rainViewerFrames,
     radarFrames: radarFrames,
     tileRunId: tileRunId,
     mapFrameLabel: mapFrameLabel,
@@ -2997,11 +3224,14 @@ if (typeof module !== "undefined") {
     radarFrameAt: radarFrameAt,
     mapViewKey: mapViewKey,
     radarFrameFile: radarFrameFile,
+    radarCoverageFile: radarCoverageFile,
     fileUrl: fileUrl,
     frameComposeSpecs: frameComposeSpecs,
     frameComposeCommand: frameComposeCommand,
     cacheSetupCommand: cacheSetupCommand,
     tileDownloadCommand: tileDownloadCommand,
+    terminalMapCommand: terminalMapCommand,
+    terminalFrameCommand: terminalFrameCommand,
     NOWCAST_BACKGROUND_MS: NOWCAST_BACKGROUND_MS,
     SMHI_WARNINGS_URL: SMHI_WARNINGS_URL,
     FMI_RSS_URL: FMI_RSS_URL,

@@ -104,6 +104,14 @@ Item {
         return frame ? Model.fileUrl(root.directory + "/" + Model.radarFrameFile(frame, loop.viewKey)) : ""
       }
 
+      function coverageUrl(frame) {
+        if (!frame) return ""
+        var file = loop && loop.rv
+          ? Model.radarCoverageFile(frame, loop.viewKey)
+          : Model.radarFrameFile(frame, loop.viewKey)
+        return Model.fileUrl(root.directory + "/" + file)
+      }
+
       // Frames are drawn 1:1, sampled at pixel centres.
       component FrameImage: Image {
         required property int slot
@@ -120,7 +128,7 @@ Item {
       FrameImage {
         id: coverageImage
         slot: -1
-        source: imageSet.urlFor(imageSet.loop.frames[Model.radarCoverageIndex(imageSet.loop)] || null)
+        source: imageSet.coverageUrl(imageSet.loop.frames[Model.radarCoverageIndex(imageSet.loop)] || null)
       }
     }
   }

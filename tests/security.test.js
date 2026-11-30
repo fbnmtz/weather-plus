@@ -294,6 +294,43 @@ test("search text is trimmed, capped and well-formed before it becomes a curl ar
   }
 })
 
+test("terminal map writes isolated tmaps config/view from validated coordinates", () => {
+  const root = temp()
+  const bin = path.join(root, "bin")
+  const out = path.join(root, "out")
+  fs.mkdirSync(bin, { recursive: true })
+  fs.mkdirSync(out, { recursive: true })
+  fs.writeFileSync(path.join(bin, "tmaps"), `#!/bin/bash
+printf '%s\\n' "$TMAPS_CONFIG" > "$TEST_OUT/config-path"
+cat "$TMAPS_CONFIG" > "$TEST_OUT/config"
+cat "$XDG_STATE_HOME/tmaps/view.toml" > "$TEST_OUT/view"
+`, { mode: 0o755 })
+  // The fake terminal just runs tmaps, so the test needs no real emulator.
+  fs.writeFileSync(path.join(bin, "foot"), '#!/bin/bash\nexec "$@"\n', { mode: 0o755 })
+  const env = {
+    ...process.env, PATH: bin + ":" + process.env.PATH,
+    XDG_CACHE_HOME: path.join(root, "cache"),
+    WEATHER_PLUS_TERMINAL: "foot", TEST_OUT: out
+  }
+  const cmd = M.terminalMapCommand("57.9303", "12.5335", 10)
+  assert.equal(cmd[0], "bash")
+  assert.equal(cmd[1], "-c")
+  const result = execute(cmd, env)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(fs.readFileSync(path.join(out, "config"), "utf8"), /home = "57\.9303,12\.5335"/)
+  assert.match(fs.readFileSync(path.join(out, "view"), "utf8"), /lat = 57\.9303\nlon = 12\.5335\nzoom = 10/)
+  assert.equal(fs.readFileSync(path.join(out, "config-path"), "utf8").trim(),
+    path.join(root, "cache", "weather-plus", "terminal-map", "config.toml"))
+
+  // Nothing from the coordinate can escape the argument or reach a command.
+  for (const bad of ["57.0; touch " + path.join(out, "pwn"), "91", "x", ""]) {
+    const rejected = execute(M.terminalMapCommand(bad, "12", 10), env)
+    assert.notEqual(rejected.status, 0, bad)
+  }
+  assert.equal(fs.existsSync(path.join(out, "pwn")), false)
+  assert.equal(execute(cmd, { ...env, PATH: process.env.PATH }).status, 3)  // tmaps missing
+})
+
 test("forecast expansion bounds steps, symbols and nested measurements", () => {
   const step = { data: { instant: { details: { air_temperature: 12 } },
     next_1_hours: { summary: { symbol_code: "clearsky_day" }, details: { precipitation_amount: 0 } } } }

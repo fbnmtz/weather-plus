@@ -687,6 +687,8 @@ test("sun and moon", () => {
   const view = M.buildView({ forecast: alingsas, sun, moon, location: { name: "Alingsås", latitude: 57.93, longitude: 12.53 },
                              lang: "sv", nowMs: NOW, settings: {} })
   assert.deepEqual(view.sun, { rise: "07:03", set: "18:58" })
+  assert.equal(view.attribution, "\uf004 Weather Plus")
+  assert.doesNotMatch(view.attribution, /Norway/)
   assert.equal(view.moon.illumination, 99)  // 171°
   assert.equal(view.moon.trend, "\u2191")   // still waxing, just before full
   assert.equal(M.buildView({ moon: { phaseDeg: 270, refMs: NOW }, lang: "sv", nowMs: NOW }).moon.trend, "\u2193")
@@ -1264,7 +1266,7 @@ test("favourites: toggle, remove, rows and stepping", () => {
 test("user agent and id come from the manifest", () => {
   const manifest = JSON.parse(repoFile("manifest.json"))
   assert.equal(M.PLUGIN_ID, manifest.id)
-  assert.equal(M.userAgent(manifest), manifest.id + "/" + manifest.version + " github.com/nameproof/nordic-weather")
+  assert.equal(M.userAgent(manifest), manifest.id + "/" + manifest.version + " github.com/nameproof/weather-plus")
   assert.ok(M.userAgent(null).startsWith(manifest.id + "/dev "))
 })
 
@@ -1313,6 +1315,10 @@ test("radar gap note: only when frames are missing from the loop", () => {
   assert.equal(M.radarGapNote(at([0, 5, 10, 50, 55]), "en"), "Gaps in yr.no's radar: expect time jumps between frames")
   assert.equal(M.radarGapNote(at([0, 5, 10, 50]), "sv"), "Luckor i yr.no:s radar – tiden kan hoppa mellan bilder")
   assert.equal(M.radarGapNote([], "en"), "")
+  // RainViewer's 10-minute cadence isn't a gap, but a real hole names it.
+  assert.equal(M.radarGapNote(at([0, 10, 20]), "en", 10 * 60000), "")
+  assert.match(M.radarGapNote(at([0, 10, 60]), "en", 10 * 60000), /RainViewer/)
+  assert.doesNotMatch(M.radarGapNote(at([0, 10, 60]), "en", 10 * 60000), /yr\.no/)
 })
 
 test("hero sky: colour follows the weather, the glyph is equally faint in every theme", () => {
@@ -1331,4 +1337,82 @@ test("hero sky: colour follows the weather, the glyph is equally faint in every 
   assert.ok(Math.abs(alpha("#fafcfb", "#0c0b0c") - 0.073) < 0.002)   // Last Horizon
   assert.ok(alpha("#9fa7c8", "#020408") > alpha("#fafcfb", "#0c0b0c")) // softer contrast: stronger
   assert.equal(alpha("#808080", "#808080"), 0.16)                      // no contrast: the cap
+})
+
+test("the map follows any place outside the Nordic coverage", () => {
+  assert.equal(M.inYrCoverage(57.93, 12.53), true)
+  assert.equal(M.inYrCoverage(55.4, 13.0), true)
+  assert.equal(M.inYrCoverage(-23.55, -46.63), false)
+  assert.equal(M.inYrCoverage(1.35, 103.82), false)
+  assert.equal(M.inYrCoverage(null, null), false)
+  assert.equal(M.coverageTiles(6, null), null)
+  // São Paulo: no clamping to the Nordic box, marker in the middle.
+  const v = M.mapView(3, -23.55, -46.63, 659, 761, null)
+  assert.ok(Math.abs(v.markerX - 659 / 2) <= 1)
+  assert.ok(Math.abs(v.markerY - 761 / 2) <= 1)
+  const t = M.worldTile(-23.55, -46.63, v.z)
+  assert.equal(v.left, Math.round(t.x * v.px - 659 / 2))
+  // The shipped view still frames the Nordic coverage by default.
+  const nordic = M.mapView(0, 57.93, 12.53, 659, 761)
+  assert.ok(nordic.px < M.MAP_TILE_PX)
+})
+
+test("RainViewer's index is parsed to recent past frames only", () => {
+  const past = [0, 10, 20].map((min) => ({ time: Math.floor(NOW / 1000) - 1200 - min * 600,
+                                            path: "/v2/radar/ab1234" + min }))
+  const body = JSON.stringify({ host: M.RV_TILE_HOST, radar: { past: past, nowcast: [
+    { time: Math.floor(NOW / 1000) + 600, path: "/v2/radar/future" }
+  ] } })
+  const frames = M.parseRainViewerIndex(body, NOW)
+  assert.equal(frames.length, 3)
+  assert.equal(frames[2].template, "https://tilecache.rainviewer.com/v2/radar/ab12340/256/{z}/{x}/{y}/2/1_1.png")
+  assert.equal(frames[0].rv, true)
+  const loop = M.rainViewerFrames(body, NOW)
+  assert.equal(loop.nowIndex, 2)
+  assert.ok(loop.frames.every((f) => f.forecast === false))
+  // An index from another host, with an unexpected path or too many frames,
+  // never turns into download URLs.
+  assert.deepEqual(M.parseRainViewerIndex(body.replace(M.RV_TILE_HOST, "https://evil.test"), NOW), [])
+  assert.deepEqual(M.parseRainViewerIndex(JSON.stringify({ host: M.RV_TILE_HOST, radar: { past: [
+    { time: past[0].time, path: "//evil.test/x" }
+  ] } }), NOW), [])
+  assert.deepEqual(M.parseRainViewerIndex(JSON.stringify({ host: M.RV_TILE_HOST, radar: { past: Array(25).fill(past[0]) } }), NOW), [])
+})
+
+test("online map and radar downloads are restricted to their own origins", () => {
+  assert.deepEqual(M.basemapDownloads([{ z: 7, x: 47, y: 72 }]),
+    [{ url: M.OSM_TILES + "/7/47/72.png", file: "b_7_47_72.png" }])
+  assert.equal(M.basemapTileUrl("/cache/tiles", { z: 7, x: 47, y: 72 }), "file:///cache/tiles/b_7_47_72.png")
+  const rvUrl = M.RV_TILE_HOST + "/v2/radar/ab1234/256/7/47/72/2/1_1.png"
+  assert.equal(M.isTileUrl(rvUrl), false)  // not a yr.no URL by default
+  assert.equal(M.isTileUrl(rvUrl, [M.RV_TILE_HOST]), true)
+  assert.equal(M.isTileUrl(M.OSM_TILES + "/7/47/72.png", [M.OSM_TILES]), true)
+  const cmd = M.tileDownloadCommand("/cache/tiles", [
+    { url: rvUrl, file: "r_rv_1_7_47_72.png" },
+    { url: "https://evil.test/tile.png", file: "r_rv_1_7_47_73.png" }
+  ], "agent/1", [M.RV_TILE_HOST])
+  assert.ok(cmd.includes(rvUrl))
+  assert.ok(!cmd.includes("https://evil.test/tile.png"))
+  assert.equal(cmd[cmd.indexOf("r_rv_1_7_47_73.png") - 1], "")
+  assert.notEqual(M.radarFrameId({ timeMs: 1, rv: true }), M.radarFrameId({ timeMs: 1 }))
+})
+
+test("RainViewer frames get an alpha mask for the existing radar shader", { skip: !fs.existsSync("/usr/bin/magick") && "ImageMagick not installed" }, (t) => {
+  const { execFileSync } = require("node:child_process")
+  const os = require("node:os")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "met-rv-frames-"))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const frame = { timeMs: 1, rv: true }
+  execFileSync("magick", ["-size", "64x64", "xc:none", "-fill", "#0088bf",
+    "-draw", "rectangle 16,16 47,47",
+    path.join(dir, M.radarTileFile({ z: 7, x: 0, y: 0 }, frame))])
+  const specs = M.frameComposeSpecs([{ z: 7, x: 0, y: 0, left: 0, top: 0, size: 64 }], [frame], "v")
+  const cmd = M.frameComposeCommand(dir, 64, 64, 64, specs, true, true)
+  assert.equal(execFileSync(cmd[0], cmd.slice(1)).toString().trim(), "1 1")
+  const pixel = (file, x, y) => execFileSync("magick", [path.join(dir, file), "-format", `%[pixel:p{${x},${y}}]`, "info:"]).toString()
+  assert.match(pixel(M.radarFrameFile(frame, "v"), 0, 0), /,0\)|none/)
+  assert.match(pixel(M.radarFrameFile(frame, "v"), 32, 32), /(0,136,191|0,136,191,255)/)
+  // White where there is no data, black where RainViewer has a scan.
+  assert.match(pixel(M.radarCoverageFile(frame, "v"), 0, 0), /(255,255,255|white)/)
+  assert.match(pixel(M.radarCoverageFile(frame, "v"), 32, 32), /(0,0,0|black)/)
 })

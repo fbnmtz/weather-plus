@@ -7,7 +7,7 @@
 # and JS while it is on screen, so any change restarts the shell instead.
 set -euo pipefail
 
-ID=io.github.nameproof.nordic-weather
+ID=weather-plus
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$HOME/.config/omarchy/plugins/$ID"
 

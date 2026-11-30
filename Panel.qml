@@ -19,7 +19,7 @@ import "Model.js" as Model
 // rebuilds the rows whose content changed.
 Panel {
   id: root
-  moduleName: "io.github.nameproof.nordic-weather"
+  moduleName: "weather-plus"
   // Service.qml owns the omarchy.weather IPC target.
   manageIpc: false
 
@@ -88,11 +88,12 @@ Panel {
 
   // ---------------------------------------------------------------- reporting to the service
 
-  // Every open starts compact: the radar only loads when asked for.
-  property bool radarOpen: false
+  // The map opens with the widget. The toggle still hides it, but the next
+  // open starts with the map again (the panel is unloaded after closing).
+  property bool radarOpen: true
   onOpenedChanged: {
     if (!opened) {
-      radarOpen = false
+      radarOpen = true
       warnUnfolded = ({})
       // A fade cut short ends on the new value, ready for a quick reopen.
       tempFade.stop()
@@ -139,7 +140,7 @@ Panel {
     // IPC `radar`/`edit` while this panel is already open.
     function onPanelCommand(name) {
       if (!root.opened) return
-      if (name === "radar") root.toggleRadar()
+      if (name === "radar") root.radarOpen = true
       else if (name === "edit") root.startEditingLocation()
     }
     // A picked place's forecast has arrived: close the search.
@@ -166,6 +167,7 @@ Panel {
   readonly property int mapStep: service ? service.mapStep : Model.MAP_DEFAULT_STEP
   readonly property var mapViewState: yrRadarActive ? service.mapViewState : null
   readonly property var yrBaseTiles: yrRadarActive ? service.yrBaseTiles : []
+  readonly property bool baseMapReady: service ? service.baseMapReady : true
   readonly property var yrDisplay: service ? service.yrDisplay : ({ frames: [], nowIndex: -1 })
   readonly property var yrCurrentFrame: service ? service.yrCurrentFrame : null
   readonly property int yrFrame: service ? service.yrFrame : 0
@@ -1454,7 +1456,8 @@ Panel {
             Text {
               anchors.left: parent.left
               anchors.leftMargin: Style.space(12)
-              anchors.right: sparkline.visible ? sparkline.left : radarToggle.left
+              anchors.right: sparkline.visible ? sparkline.left
+                : (terminalToggle.visible ? terminalToggle.left : radarToggle.left)
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
@@ -1498,12 +1501,45 @@ Panel {
               }
             }
 
+            // Optional tmaps view: the same place on a braille OSM map in a
+            // terminal. It is a companion, not a replacement for the radar
+            // above — tmaps has no weather overlay.
+            Rectangle {
+              id: terminalToggle
+              visible: root.hasLocation
+              anchors.right: radarToggle.left
+              anchors.rightMargin: Style.space(6)
+              anchors.verticalCenter: parent.verticalCenter
+              width: terminalToggleText.implicitWidth + Style.space(14)
+              height: parent.height - Style.space(8)
+              radius: Style.cornerRadius
+              color: terminalToggleArea.containsMouse ? Style.hoverFillFor(root.fg, Color.accent) : "transparent"
+
+              Text {
+                id: terminalToggleText
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: root.t.terminalMap
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              MouseArea {
+                id: terminalToggleArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: if (root.service) root.service.openTerminalMap()
+              }
+            }
+
             // The outlook as bars, only when it holds precipitation: a dry
             // one adds nothing to the line beside it.
             Row {
               id: sparkline
               visible: !!root.view.nowcast && root.view.nowcast.wet
-              anchors.right: radarToggle.left
+              anchors.right: terminalToggle.visible ? terminalToggle.left : radarToggle.left
               anchors.rightMargin: Style.space(10)
               anchors.bottom: parent.bottom
               anchors.bottomMargin: Style.space(6)
@@ -2060,7 +2096,10 @@ Panel {
             // for a bug.
             Text {
               id: gapWarning
-              readonly property string note: root.yrRadarActive ? Model.radarGapNote(root.yrDisplay.frames, root.lang) : ""
+              readonly property string note: root.yrRadarActive
+                ? Model.radarGapNote(root.yrDisplay.frames, root.lang,
+                                     root.service && !root.service.yrCoverage ? 10 * 60000 : undefined)
+                : ""
               visible: note !== ""
               textFormat: Text.PlainText
               text: "\uf071"  // nf-fa-warning
@@ -2085,6 +2124,7 @@ Panel {
               // first visit fetches several hundred tiles), or paused; while
               // playing, when yr.no's radar runs late ("Radar från 13:15").
               text: !root.yrPlaying ? root.t.radarLoading : root.yrPaused ? "\uf04c"  // nf-fa-pause
+                : root.service && !root.service.yrCoverage ? ""
                 : Model.radarDelayNote(root.service ? root.service.yrNowMs : 0, root.service ? root.service.yrClockMs : 0, root.lang)
               // The pause sign in the brightest text colour, so it's noticed.
               color: root.yrPlaying && root.yrPaused ? root.fg : root.faint
@@ -2095,8 +2135,8 @@ Panel {
         }
       }
 
-      // The one place for credits: the forecast (MET Norway), the base map
-      // and the radar. Bottom right, level with the footer's sun and moon.
+      // The one place for credits: the app, the base map and the radar.
+      // Bottom right, level with the footer's sun and moon.
       Text {
         id: credits
         visible: root.radarOpen
@@ -2105,7 +2145,8 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round((sunRow.implicitHeight - implicitHeight) / 2)
         textFormat: Text.PlainText
-        text: root.view.attribution + Model.MAP_ATTRIBUTION
+        text: root.view.attribution + (root.service && !root.service.yrCoverage
+                                       ? Model.RV_ATTRIBUTION : Model.MAP_ATTRIBUTION)
         color: root.faint
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -2123,13 +2164,15 @@ Panel {
             color: root.mapLand
           }
 
-          // Base map: mask tiles shipped in map/tiles, coloured by the theme.
+          // Base map: themed masks from map/tiles in the Nordic area, OSM
+          // raster tiles (cached by the service) everywhere else.
           Item {
             id: baseMap
             anchors.fill: parent
             // The window's device pixels per logical pixel (monitor scale).
             readonly property real dpr: Window.window ? Window.window.devicePixelRatio : 1
-            layer.enabled: true
+            readonly property bool onlineTiles: !!root.service && !root.service.yrCoverage
+            layer.enabled: !onlineTiles
             layer.effect: ShaderEffect {
               property color landColor: root.mapLand
               property color waterColor: root.mapWater
@@ -2151,10 +2194,14 @@ Panel {
                 // Decoded at the drawn size in device pixels, at most the
                 // file's: sharp on scaled monitors, and tiles shown smaller
                 // (zoom 5.5, overview) stay sharp without mipmaps.
-                readonly property int decodePx: Model.mapTileDecodePx(modelData, baseMap.dpr)
+                readonly property int decodePx: baseMap.onlineTiles
+                  ? Math.min(256, Math.ceil(modelData.size * baseMap.dpr))
+                  : Model.mapTileDecodePx(modelData, baseMap.dpr)
                 sourceSize.width: decodePx
                 sourceSize.height: decodePx
-                source: Qt.resolvedUrl(Model.mapTilePath(modelData))
+                source: baseMap.onlineTiles
+                  ? Qt.resolvedUrl(Model.basemapTileUrl(root.tilesDir, modelData))
+                  : Qt.resolvedUrl(Model.mapTilePath(modelData))
               }
             }
           }
@@ -2202,7 +2249,7 @@ Panel {
           Item {
             id: lightning
             anchors.fill: parent
-            readonly property var points: root.yrRadarActive && root.mapViewState && root.service
+            readonly property var points: root.yrRadarActive && root.mapViewState && root.service && root.service.yrCoverage
               ? Model.lightningPoints(root.service.lightningStrikes, root.mapViewState, width, height, 30) : []
             readonly property double frameMs: root.yrCurrentFrame ? root.yrCurrentFrame.timeMs : 0
             // The time strikes are shown for; null on forecast frames.

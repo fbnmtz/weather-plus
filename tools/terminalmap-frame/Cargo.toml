@@ -1,0 +1,16 @@
+[package]
+name = "weather-plus-terminalmap-frame"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "One-shot braille OpenStreetMap frame renderer for Weather Plus"
+
+[dependencies]
+anyhow = "1"
+terminalmap = { git = "https://github.com/psmux/TerminalMap", rev = "66560791f36b80ac7599f85cb73e7a05a33fa9b2" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

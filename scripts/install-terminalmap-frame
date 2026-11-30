@@ -1,0 +1,19 @@
+#!/bin/bash
+# Build the one-shot braille renderer used by the embedded Terminal map.
+# Installs into ~/.local/bin, no sudo and no changes to the shell's PATH.
+set -euo pipefail
+
+SRC="$(cd "$(dirname "$0")/.." && pwd)/tools/terminalmap-frame"
+BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
+DEST="$BIN_DIR/weather-plus-terminalmap-frame"
+
+export PATH="$HOME/.cargo/bin:$PATH"
+command -v cargo >/dev/null || {
+  echo "install-terminalmap-frame: cargo not found; install Rust from https://rustup.rs" >&2
+  exit 1
+}
+
+mkdir -p -- "$BIN_DIR"
+cargo build --release --manifest-path "$SRC/Cargo.toml"
+install -m 755 -- "$SRC/target/release/weather-plus-terminalmap-frame" "$DEST"
+echo "installed $DEST"
