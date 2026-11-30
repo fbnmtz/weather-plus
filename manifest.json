@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "fgm.weather",
-  "name": "My Weather",
+  "id": "weather-plus",
+  "name": "Weather-plus",
   "version": "2.0.0",
   "author": "fgm",
   "license": "MIT",
@@ -18,7 +18,7 @@
     "clonedFrom": "omarchy.weather"
   },
   "barWidget": {
-    "displayName": "My Weather",
+    "displayName": "Weather-plus",
     "description": "Weather pill with detail popup and Weather Plus forecast/radar",
     "category": "Info",
     "allowMultiple": false,

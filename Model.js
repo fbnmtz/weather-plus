@@ -12,9 +12,9 @@
 // local wall-clock time, which comes from the JS engine's zone (the system
 // zone inside the shell, TZ=... under node).
 
-var PLUGIN_ID = "fgm.weather"
+var PLUGIN_ID = "weather-plus"
 // The cache kept its pre-merge name, so the radar tiles and forecast cache
-// (up to ~100 MB) survive the merge into fgm.weather.
+// (up to ~100 MB) survive the merge into weather-plus.
 var CACHE_ID = "weather-plus"
 // Identifies us to MET and yr.no (MET's terms ask for it): id and version
 // from the manifest the shell hands the service, plus where to reach us.

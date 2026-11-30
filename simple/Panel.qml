@@ -9,7 +9,7 @@ import "Model.js" as Model
 
 Panel {
   id: root
-  moduleName: "fgm.weather"
+  moduleName: "weather-plus"
   // Service.qml owns the omarchy.weather IPC target for the merged plugin.
   manageIpc: false
 

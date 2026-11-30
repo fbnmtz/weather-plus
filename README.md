@@ -2,7 +2,7 @@
 
 A bar widget for the [Omarchy](https://omarchy.org) shell that replaces
 the built-in weather widget. It merges the simple built-in weather pill
-and popup (`fgm.weather`) with the full **Weather Plus** forecast and
+and popup (`weather-plus`) with the full **Weather Plus** forecast and
 radar view, in one plugin and one repository.
 
 Clicking the pill opens the compact weather popup. Its footer has a
@@ -38,6 +38,7 @@ language chosen in Omarchy, else the system locale; English for anything else.
 ![Compact popup with the Details button](screenshots/compact-popup.png)
 
 ![Full Weather Plus view opened from Details](screenshots/details-view.png)
+![Full Weather Plus view opened from Details](screenshots/details-view2.png)
 
 ## Install
 
@@ -45,7 +46,7 @@ language chosen in Omarchy, else the system locale; English for anything else.
 omarchy plugin add https://github.com/fbnmtz/weather-plus.git --enable
 ```
 
-Remove it with `omarchy plugin remove fgm.weather`.
+Remove it with `omarchy plugin remove weather-plus`.
 Optionally remove the cache that holds up to ~100MB:
 `rm -rf ~/.cache/weather-plus`
 

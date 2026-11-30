@@ -8,7 +8,7 @@ const os = require("node:os")
 const path = require("node:path")
 const { spawnSync, execFileSync } = require("node:child_process")
 
-const ID = "fgm.weather"
+const ID = "weather-plus"
 const repo = path.join(__dirname, "..")
 const skip = !fs.existsSync("/usr/bin/rsync") && "rsync not installed"
 

@@ -19,7 +19,7 @@ import "Model.js" as Model
 // rebuilds the rows whose content changed.
 Panel {
   id: root
-  moduleName: "fgm.weather"
+  moduleName: "weather-plus"
   // Service.qml owns the omarchy.weather IPC target.
   manageIpc: false
 
