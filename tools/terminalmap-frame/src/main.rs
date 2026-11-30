@@ -2,9 +2,10 @@
 //!
 //! TerminalMap's own binary is an interactive TUI. This tiny wrapper uses its
 //! SDK to draw a single frame from explicit coordinates, strip the ANSI colour
-//! escapes (QML Text renders plain Unicode) and print it. The shell plugin
-//! passes values as argv, so nothing here is read from stdin or the user's
-//! environment beyond XDG_CACHE_HOME for the tile cache.
+//! escapes (QML Text renders plain Unicode) and print it as two aligned layers:
+//! the braille basemap and the place labels. The shell plugin passes values as
+//! argv, so nothing here is read from stdin or the user's environment beyond
+//! XDG_CACHE_HOME for the tile cache.
 
 use std::env;
 use std::process::ExitCode;
@@ -68,6 +69,45 @@ fn strip_ansi(input: &str) -> String {
     out
 }
 
+/// TerminalMap draws the basemap as braille cells and place names as real
+/// characters. Split them into two same-sized layers so QML can paint labels
+/// in the theme's accent colour while the map keeps the normal text colour.
+fn split_layers(frame: &str) -> (String, String) {
+    let normalized = frame.replace("\r\n", "\n");
+    let mut base = String::with_capacity(normalized.len());
+    let mut labels = String::with_capacity(normalized.len());
+    for ch in normalized.chars() {
+        if ('\u{2800}'..='\u{28ff}').contains(&ch) {
+            base.push(ch);
+            labels.push(' ');
+        } else if ch == '\n' {
+            base.push('\n');
+            labels.push('\n');
+        } else {
+            base.push(' ');
+            labels.push(ch);
+        }
+    }
+    (base, labels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_layers_keeps_cells_aligned() {
+        let (base, labels) = split_layers("⠀A\r\n⣿B⠀");
+        assert_eq!(base, "⠀ \n⣿ ⠀");
+        assert_eq!(labels, " A\n B ");
+    }
+
+    #[test]
+    fn strip_ansi_drops_colour_but_keeps_glyphs() {
+        assert_eq!(strip_ansi("\x1b[38;5;196mA\x1b[39;49m⠀"), "A⠀");
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -95,7 +135,10 @@ async fn main() -> ExitCode {
         map.set_size_from_terminal(cols, rows);
         let frame = map.render().await?;
         let plain = strip_ansi(&frame);
-        print!("{plain}");
+        let (base, labels) = split_layers(&plain);
+        // Record separator on its own line: the shell splits the two layers
+        // before handing them to QML as separate Text items.
+        print!("{base}\n\u{1e}\n{labels}");
         Ok::<(), anyhow::Error>(())
     }
     .await;

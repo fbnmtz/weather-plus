@@ -294,10 +294,11 @@ test("search text is trimmed, capped and well-formed before it becomes a curl ar
   }
 })
 
-test("terminal map writes isolated tmaps config/view from validated coordinates", () => {
+test("terminal map writes isolated tmaps config/view and places its window", () => {
   const root = temp()
   const bin = path.join(root, "bin")
   const out = path.join(root, "out")
+  const appId = "weather-plus-tmaps-123-456"
   fs.mkdirSync(bin, { recursive: true })
   fs.mkdirSync(out, { recursive: true })
   fs.writeFileSync(path.join(bin, "tmaps"), `#!/bin/bash
@@ -305,14 +306,29 @@ printf '%s\\n' "$TMAPS_CONFIG" > "$TEST_OUT/config-path"
 cat "$TMAPS_CONFIG" > "$TEST_OUT/config"
 cat "$XDG_STATE_HOME/tmaps/view.toml" > "$TEST_OUT/view"
 `, { mode: 0o755 })
-  // The fake terminal just runs tmaps, so the test needs no real emulator.
-  fs.writeFileSync(path.join(bin, "foot"), '#!/bin/bash\nexec "$@"\n', { mode: 0o755 })
+  // The fake terminal drops foot's own flags and just runs tmaps, so the
+  // test needs no real emulator or Hyprland window.
+  fs.writeFileSync(path.join(bin, "foot"), `#!/bin/bash
+printf '%s\\n' "$*" > "$TEST_OUT/foot-args"
+while [[ $1 == -* ]]; do shift; done
+exec "$@"
+`, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, "hyprctl"), `#!/bin/bash
+if [[ \${1:-} == clients ]]; then
+  printf '[{"class":"%s","address":"0xabc"}]\\n' "$TEST_APP_ID"
+elif [[ \${1:-} == repl ]]; then
+  printf '%s\\n' "\${TEST_LUA_TYPE:-function}"
+else
+  printf '%s\\n' "$*" >> "$TEST_OUT/hypr-args"
+fi
+`, { mode: 0o755 })
   const env = {
     ...process.env, PATH: bin + ":" + process.env.PATH,
     XDG_CACHE_HOME: path.join(root, "cache"),
-    WEATHER_PLUS_TERMINAL: "foot", TEST_OUT: out
+    WEATHER_PLUS_TERMINAL: "foot", TEST_OUT: out, TEST_APP_ID: appId
   }
-  const cmd = M.terminalMapCommand("57.9303", "12.5335", 10)
+  const cmd = M.terminalMapCommand("57.9303", "12.5335", 10,
+    { x: 100, y: 200, width: 640, height: 720 }, appId)
   assert.equal(cmd[0], "bash")
   assert.equal(cmd[1], "-c")
   const result = execute(cmd, env)
@@ -321,14 +337,63 @@ cat "$XDG_STATE_HOME/tmaps/view.toml" > "$TEST_OUT/view"
   assert.match(fs.readFileSync(path.join(out, "view"), "utf8"), /lat = 57\.9303\nlon = 12\.5335\nzoom = 10/)
   assert.equal(fs.readFileSync(path.join(out, "config-path"), "utf8").trim(),
     path.join(root, "cache", "weather-plus", "terminal-map", "config.toml"))
+  assert.match(fs.readFileSync(path.join(out, "foot-args"), "utf8"),
+    new RegExp("--app-id=" + appId + " --window-size-pixels=640x720"))
+  const dispatched = fs.readFileSync(path.join(out, "hypr-args"), "utf8")
+  assert.match(dispatched, /dispatch hl\.dsp\.window\.float/)
+  assert.match(dispatched, /dispatch hl\.dsp\.window\.resize\(\{ x = 640, y = 720/)
+  assert.match(dispatched, /dispatch hl\.dsp\.window\.move\(\{ x = 100, y = 200/)
+  // Older Hyprland has no Lua window API: the classic dispatchers work too.
+  fs.writeFileSync(path.join(out, "hypr-args"), "")
+  const legacy = execute(cmd, { ...env, TEST_LUA_TYPE: "nil" })
+  assert.equal(legacy.status, 0, legacy.stderr)
+  const legacyArgs = fs.readFileSync(path.join(out, "hypr-args"), "utf8")
+  assert.match(legacyArgs, /dispatch setfloating class:/)
+  assert.match(legacyArgs, /dispatch resizewindowpixel exact 640 720,class:/)
+  assert.match(legacyArgs, /dispatch movewindowpixel exact 100 200,class:/)
 
-  // Nothing from the coordinate can escape the argument or reach a command.
+  // Nothing from the coordinate or the geometry can escape an argument.
   for (const bad of ["57.0; touch " + path.join(out, "pwn"), "91", "x", ""]) {
-    const rejected = execute(M.terminalMapCommand(bad, "12", 10), env)
+    const rejected = execute(M.terminalMapCommand(bad, "12", 10,
+      { x: 100, y: 200, width: 640, height: 720 }, appId), env)
     assert.notEqual(rejected.status, 0, bad)
   }
+  assert.equal(execute(M.terminalMapCommand("57", "12", 10,
+    { x: "; touch " + path.join(out, "pwn2"), y: 0, width: 1, height: 1 }, appId), env).status, 1)
   assert.equal(fs.existsSync(path.join(out, "pwn")), false)
-  assert.equal(execute(cmd, { ...env, PATH: process.env.PATH }).status, 3)  // tmaps missing
+  assert.equal(fs.existsSync(path.join(out, "pwn2")), false)
+  assert.equal(execute(cmd, { ...env, PATH: "/usr/bin:/bin" }).status, 3)  // tmaps missing
+})
+
+test("embedded braille frame passes validated argv and isolates the tile cache", () => {
+  const root = temp()
+  const bin = path.join(root, "bin")
+  const out = path.join(root, "out")
+  fs.mkdirSync(bin, { recursive: true })
+  fs.mkdirSync(out, { recursive: true })
+  fs.writeFileSync(path.join(bin, "weather-plus-terminalmap-frame"), `#!/bin/bash
+printf '%s\\n' "$@" > "$TEST_OUT/args"
+printf '%s\\n' "$XDG_CACHE_HOME" > "$TEST_OUT/cache"
+printf '⠀frame\\n'
+`, { mode: 0o755 })
+  const env = {
+    ...process.env, PATH: bin + ":" + process.env.PATH,
+    XDG_CACHE_HOME: path.join(root, "cache"), TEST_OUT: out
+  }
+  const cmd = M.terminalFrameCommand("57.9303", "12.5335", 10, 90, 50)
+  const result = execute(cmd, env)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "⠀frame\n")
+  assert.deepEqual(fs.readFileSync(path.join(out, "args"), "utf8").trim().split("\n"),
+    ["57.9303", "12.5335", "10", "90", "50"])
+  assert.equal(fs.readFileSync(path.join(out, "cache"), "utf8").trim(),
+    path.join(root, "cache", "weather-plus", "terminal-frame", "cache"))
+
+  for (const bad of [["57;id", "12", 10, 90, 50], ["91", "12", 10, 90, 50],
+    ["57", "12", 21, 90, 50], ["57", "12", 10, 9, 50], ["57", "12", 10, 90, 301]]) {
+    assert.notEqual(execute(M.terminalFrameCommand(...bad), env).status, 0, bad.join(","))
+  }
+  assert.equal(execute(cmd, { ...env, PATH: "/usr/bin:/bin" }).status, 3)  // renderer missing
 })
 
 test("forecast expansion bounds steps, symbols and nested measurements", () => {
@@ -515,6 +580,46 @@ test("the location field is never a Qt TextInput", () => {
     const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8").replace(/\/\/.*$/gm, "")
     assert.doesNotMatch(source, /\b(TextField|TextInput)\s*\{/, file)
   }
+})
+
+test("the compact popup hands over to the full Weather Plus view", () => {
+  const root = path.join(__dirname, "..")
+  const bar = fs.readFileSync(path.join(root, "BarWidget.qml"), "utf8")
+  assert.match(bar, /source: Qt\.resolvedUrl\("simple\/Panel\.qml"\)/)
+  assert.match(bar, /source: Qt\.resolvedUrl\("Panel\.qml"\)/)
+  assert.match(bar, /function openDetails\(\)/)
+  assert.match(bar, /simpleLoader\.item\.close\(\)/)
+  assert.match(bar, /detailsLoader\.item\.openFromHotkey\(\)/)
+
+  const simple = fs.readFileSync(path.join(root, "simple", "Panel.qml"), "utf8")
+  assert.match(simple, /function openDetails\(\)/)
+  assert.match(simple, /root\.hostWidget\.openDetails\(\)/)
+  assert.match(simple, /text: strings\.t\("details"\)/)
+  assert.match(simple, /onClicked: root\.openDetails\(\)/)
+  for (const lang of ["en", "pt", "pt-BR"]) {
+    const strings = JSON.parse(fs.readFileSync(path.join(root, "simple", "i18n", lang + ".json"), "utf8"))
+    assert.equal(typeof strings.details, "string", lang)
+  }
+})
+
+test("the braille map zooms with the wheel, not the radar underneath", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "Panel.qml"), "utf8")
+  const terminal = source.slice(source.indexOf("id: terminalMapComponent"), source.indexOf("id: yrMapComponent"))
+  assert.match(terminal, /onWheel: function\(wheel\)/)
+  assert.match(terminal, /root\.zoomTerminal\(/)
+  assert.doesNotMatch(terminal, /root\.zoomMap\(/)
+  // The radar keeps its own wheel zoom; the two modes must not cross over.
+  assert.match(source.slice(source.indexOf("id: yrMapComponent")), /root\.zoomMap\(wheel\.angleDelta/)
+})
+
+test("terminal place names reach QML as a separately coloured layer", () => {
+  const service = fs.readFileSync(path.join(__dirname, "..", "Service.qml"), "utf8")
+  assert.match(service, /property string terminalLabels/)
+  // A record separator splits the renderer's two layers before QML sees them.
+  assert.match(service, /String\.fromCharCode\(30\)/)
+  const panel = fs.readFileSync(path.join(__dirname, "..", "Panel.qml"), "utf8")
+  assert.match(panel, /terminalLabels !== ""/)
+  assert.match(panel, /color: Color\.accent/)
 })
 
 test("celestial validation rejects malformed data and keeps polar events", () => {

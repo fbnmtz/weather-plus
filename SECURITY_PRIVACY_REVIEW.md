@@ -2,8 +2,8 @@
 
 **Data:** 2026-11-29  
 **Projeto:** `/home/fgm/devel/weather-plus` — plugin `weather-plus` v1.4.0 para Omarchy/Quickshell  
-**Base analisada:** commit `1006d1f` com 11 arquivos modificados no working tree (`Model.js`, `Panel.qml`, `Service.qml`, `BarWidget.qml`, `RadarImages.qml`, `manifest.json`, `package.json`, `scripts/dev-sync`, `README.md` e testes).  
-**Método:** revisão estática do código-fonte e testes, complementada por duas auditorias independentes (fluxos de privacidade e controles de segurança). Não houve pentest dinâmico nem análise de binários de shader (`qsb` não está instalado; 3 testes são pulados por esse motivo). Os 132 testes executáveis passam e `scripts/lint` reporta apenas os 2 avisos pré-existentes.
+**Base analisada:** commit `1006d1f` com as mudanças pendentes no working tree, incluindo o radar global, o painel com braille embutido, o renderer Rust auxiliar e o posicionamento da janela tmaps.  
+**Método:** revisão estática do código-fonte e testes, complementada por auditorias independentes (fluxos de privacidade e controles de segurança). Não houve pentest dinâmico nem análise de binários de shader (`qsb` não está instalado; 3 testes são pulados por esse motivo). Dos 139 testes definidos, 136 passam e 3 são pulados; `scripts/lint` reporta apenas os 2 avisos pré-existentes.
 
 ---
 
@@ -88,6 +88,8 @@ function geocodeUrl(query, lang) {
 | `~/.local/state/omarchy/settings/weather.json` | Local explícito: nome, latitude, longitude | Arquivo compartilhado com o widget nativo; escrito pelo helper `omarchy-weather-location --set` (`Service.qml:713-714`, `:752-755`) |
 | `~/.local/state/omarchy/settings/weather-plus-favorites.json` | Até 8 favoritos: nome, descrição, lat/lon, elevação | Escrita atômica, limites e coords arredondadas (`Model.js:1122-1179`, `Service.qml:1215-1223`) |
 | `${XDG_CACHE_HOME:-~/.cache}/weather-plus/tiles/` | `b_*.png` (OSM), `r_*`, `f_*`, `c_*` | x/y/z revelam área visualizada; radar podado após 2 h, OSM após 30 dias (`Model.js:2506-2517`, `:2989-3012`) |
+| `${XDG_CACHE_HOME:-~/.cache}/weather-plus/terminal-map/` | Config, estado e tiles do tmaps usado pelo botão **↗** | Isolado por `TMAPS_CONFIG`, `XDG_STATE_HOME` e `XDG_CACHE_HOME`; places e última view do tmaps do usuário não são tocados |
+| `${XDG_CACHE_HOME:-~/.cache}/weather-plus/terminal-frame/` | Tiles vetoriais do renderer braille embutido | Cache separado do tmaps interativo; nenhuma preferência do usuário é gravada |
 
 Raios ficam apenas em memória (`Service.qml:876-882`). O arquivo de favoritos e o cache não contêm segredos.
 
@@ -177,7 +179,7 @@ Nenhum SDK de analytics, beacon, pixel, update-check, Sentry/Segment/GA, cookie 
 
 ---
 
-## 5. Apêndice — integração opcional com tmaps
+## 5. Apêndice A — integração opcional com tmaps
 
 Após a auditoria, foi acrescentada a opção de abrir um mapa OSM braille no terminal (`tmaps`) sem alterar o radar QML. O novo caminho foi revisado com os mesmos critérios:
 
@@ -190,6 +192,20 @@ Após a auditoria, foi acrescentada a opção de abrir um mapa OSM braille no te
 - Teste de regressão em `tests/security.test.js`: grava config/view com tmaps e terminal falsos, rejeita coordenadas malformadas/fora de alcance e verifica o código de erro quando o binário falta.
 
 **Severidade dos achados acrescentados:** nenhuma. A única consideração restante é a mesma do P1/P6: abrir o mapa no terminal provê ao provedor de tiles do tmaps a área visualizada, além de IPs — inerente ao recurso, opcional e documentado no README.
+
+### Apêndice B — braille embutido e janela tmaps posicionada
+
+Depois da primeira auditoria, **Terminal** passou a desenhar o braille dentro do próprio painel; **↗** (ou o IPC `terminalWindow`) abre a TUI completa do tmaps junto ao mapa. O novo caminho foi revisado com os mesmos critérios:
+
+- `tools/terminalmap-frame/src/main.rs`: wrapper Rust de ~110 linhas em torno do SDK do `terminalmap` (dependência fixada no `Cargo.lock`). Recebe exatamente cinco argv, valida lat/lon/zoom/colunas/linhas com limites numéricos e tamanho, e remove escapes ANSI/CSI/OSC antes de imprimir o frame em Unicode para o `Text.PlainText` do QML. Não lê stdin, config do usuário nem outras variáveis de ambiente além de `XDG_CACHE_HOME` para o cache de tiles. `scripts/install-terminalmap-frame` compila sem sudo e instala em `~/.local/bin/weather-plus-terminalmap-frame`.
+- `Model.js` — `terminalFrameCommand()` usa corpo de `bash -c` constante, `timeout 60s`, argv validados por regex e limites (`|lat| ≤ 90`, `|lon| ≤ 180`, `0 ≤ zoom ≤ 20`, `10 ≤ colunas ≤ 400`, `5 ≤ linhas ≤ 300`) e `XDG_CACHE_HOME` isolado em `~/.cache/weather-plus/terminal-frame/cache`. O binário é resolvido por `command -v`; nunca se aceita uma string de shell do usuário.
+- Cores: o SDK já atribui cores ANSI a rótulos, mas o helper as remove e divide o frame em duas camadas alinhadas — braille e nomes de lugares — separadas por um separador de registro (`U+001E`) na saída. `Service.qml` separa as camadas antes do QML; `Panel.qml` desenha os nomes em `Color.accent` sobre o mapa na cor normal do texto. Nenhum texto de tile é interpretado como marcação: tudo vai para `Text.PlainText`. Testes Rust locais (`cargo test` no helper) cobrem a divisão e a remoção de ANSI.
+- `Model.js` — `terminalMapCommand()` recebe geometria e `appId` gerado internamente, ambos validados por regex (inteiros para a geometria; `weather-plus-tmaps-<n>-<n>` para o id), lança `foot --app-id` (ou o terminal permitido por allowlist) e posiciona a janela só com `foot` no Hyprland: localiza a janela pelo class via `hyprctl clients -j | jq --arg`, usa os dispatchers Lua `hl.dsp.window.{float,resize,move}` no Hyprland 0.57+ e mantém os dispatchers de string como fallback. A janela externa é apenas reposicionada/redimensionada — não há fusão com o painel.
+- IPC: `omarchy.weather visual` e `terminal` selecionam o modo no painel; `terminalWindow` abre a janela externa. O modo Terminal **não desenha chuva**: nowcast, raios e alertas continuam exclusivamente no modo Visual, como antes.
+- Privacidade: continuam saindo do plugin **somente coordenadas arredondadas a 4 casas** e o zoom. Nenhum nome de lugar, frame de radar ou preferência é passado ao renderer ou ao tmaps. Ambos os consumidores buscam tiles vetoriais na OpenFreeMap para a área — inerente ao recurso, opcional e documentado no README.
+- Testes em `tests/security.test.js`: terminal e `hyprctl` falsos cobrem as flags do `foot`, o `app-id`, os dois caminhos de dispatcher, a validação de geometria/app-id, os argv do renderer, a rejeição de valores malformados/fora de alcance, o cache isolado e o código de erro quando o binário falta.
+
+**Severidade dos achados acrescentados:** nenhuma. O único risco é o já descrito em P6 (a área visualizada fica visível ao provedor de tiles por IP), agora com dois consumidores opcionais em vez de um.
 
 ## 6. Conclusão
 

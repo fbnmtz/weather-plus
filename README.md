@@ -1,10 +1,16 @@
-# Weather Plus for Omarchy
+# My Weather for Omarchy
 
 A bar widget for the [Omarchy](https://omarchy.org) shell that replaces
-the built-in weather widget.
+the built-in weather widget. It merges the simple built-in weather pill
+and popup (`fgm.weather`) with the full **Weather Plus** forecast and
+radar view, in one plugin and one repository.
 
-A detailed weather widget using Yr as the backend without making it too
-bloated. Perfect for me, might still be too much for you!
+Clicking the pill opens the compact weather popup. Its footer has a
+**Details** button that opens the full Weather Plus view: the detailed
+forecast, warnings and the lazy-loaded radar map.
+
+The forecast uses Yr as the backend without making it too bloated.
+Perfect for me, might still be too much for you!
 
 Includes a weather radar that is lazy-loaded. This keeps the forecast
 light. Radar playback loads in batches like streaming platforms so
@@ -33,16 +39,18 @@ language chosen in Omarchy, else the system locale; English for anything else.
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/nameproof/weather-plus.git --enable
+omarchy plugin add https://github.com/fbnmtz/weather-plus.git --enable
 ```
 
-Remove it with `omarchy plugin remove weather-plus`.
+Remove it with `omarchy plugin remove fgm.weather`.
 Optionally remove the cache that holds up to ~100MB:
 `rm -rf ~/.cache/weather-plus`
 
 Needs `curl` and ImageMagick (for the radar), both included in Omarchy.
-The optional **Terminal** button needs [tmaps](https://github.com/morellodev/tmaps)
-installed separately; the weather radar works without it.
+The optional **Terminal** map view needs the small renderer built from
+[TerminalMap](https://github.com/psmux/TerminalMap); the optional **↗** button
+that opens the full TUI needs [tmaps](https://github.com/morellodev/tmaps).
+The weather radar works without either.
 
 Enabling the plugin puts it in the built-in weather widget's place in the bar.
 Disabling or removing it brings the built-in back.
@@ -53,34 +61,57 @@ Just click around, some advanced motions do exist however:
 
 | Action | Result |
 |---|---|
-| Left click | Open or close the panel |
+| Left click | Open or close the compact weather popup |
+| **Details** at the bottom of the compact popup | Open the full Weather Plus forecast and radar view |
 | Right click | Notification with current weather |
 | Middle click, or `r` in the panel | Refresh now |
 | Click the place name, or Enter in the panel | Search for a location, or pick a favourite |
 | Click the ☆ / ★ on a search result | Add or remove that place as a favourite |
 | Click a warning | Show the advice that comes with it |
-| Click **Radar ‹**, or → / `l` in the panel (← / `h` closes) | Hide/show the radar map beside the forecast (shown by default) |
-| Click **Terminal** in the panel | Open the chosen place on a braille OSM map in a terminal (optional `tmaps`) |
-| `+` / `−` or the mouse wheel on the map | Zoom the radar map |
-| Click the map, or `p` | Pause or play the radar loop |
+| Click **Radar ‹**, or → / `l` in the panel (← / `h` closes) | Hide/show the map beside the forecast (shown by default) |
+| **Visual** / **Terminal** at the bottom of the map | Switch between the animated radar and an embedded braille OSM frame |
+| **↗** (in Terminal mode) | Open the full tmaps TUI in a terminal near the map |
+| Mouse wheel on the braille map, `+` / `−` | Zoom the terminal map (the middle button re-centres it) |
+| → / ← (`l` / `h`) in Terminal mode | Pan the braille map; with the radar they hide/show it |
+| `+` / `−` or the mouse wheel on the radar | Zoom the radar map |
+| Click the radar map, or `p` | Pause or play the radar loop |
 | `,` / `.` | Step the radar loop back or forward a frame |
 | ↑ / ↓ (`k` / `j`), Tab | Scroll the panel, switch to the neighbouring panel |
 | `omarchy-shell omarchy.weather toggle` / `edit` / `refresh` / `radar` | The same, from a keybind |
-| `omarchy-shell omarchy.weather terminal` | Open the terminal map without opening the panel |
+| `omarchy-shell omarchy.weather terminal` / `visual` | Select the map mode (and open the panel for Terminal) |
+| `omarchy-shell omarchy.weather terminalWindow` | Open the positioned tmaps window |
 | `omarchy-shell omarchy.weather favorite next` / `favorite previous` | Switch to the next or previous favourite |
 
 Settings live on the widget's entry in `~/.config/omarchy/shell.json`
 
 ### Terminal map (optional)
 
-The **Terminal** button opens [tmaps](https://github.com/morellodev/tmaps)
-in a new terminal, centred on the current place. It is an *alternative base
-map*, not the weather radar: tmaps draws OpenStreetMap with braille
-characters and has no precipitation overlay, so the radar in the panel is
-still the place to see the rain. No place name is passed to tmaps — only the
-coordinates.
+**Terminal** in the footer swaps the map box in the panel for a braille
+OpenStreetMap frame rendered inside the panel — no second window, no terminal
+emulator needed. It is an *alternative base map*: the radar's rain, nowcast
+and lightning stay in **Visual**. The mouse wheel (or `+`/`−`) zooms, arrows
+pan, and the zoom number in the corner re-centres the place. City and
+neighbourhood names are drawn in the theme's accent colour so they stand out
+from the braille basemap; both colours follow the current Omarchy theme. The
+frame is rendered on demand, so it is still when you are not changing the view.
 
-tmaps needs Rust 1.96 or newer to install:
+Install the renderer (Rust is needed once; no sudo, installed in
+`~/.local/bin`):
+
+```sh
+scripts/install-terminalmap-frame
+```
+
+It builds a tiny wrapper around [TerminalMap](https://github.com/psmux/TerminalMap)'s
+SDK at a pinned commit. Its vector-tile cache lives under
+`~/.cache/weather-plus/terminal-frame/`. Without it the button shows a hint
+in the shell journal and the radar keeps working.
+
+**↗**, or `omarchy-shell omarchy.weather terminalWindow`, opens the full
+[tmaps](https://github.com/morellodev/tmaps) TUI. With `foot` on Hyprland the
+window is made floating and placed exactly over the map box (the old string
+dispatchers and the newer Lua ones are both supported). tmaps needs Rust 1.96
+or newer:
 
 ```sh
 cargo install --locked --git https://github.com/morellodev/tmaps tmaps
@@ -92,17 +123,21 @@ finds nothing, add a link: `ln -s ~/.cargo/bin/tmaps ~/.local/bin/tmaps`.
 
 The plugin picks the first available terminal from `foot`, `kitty`,
 `alacritty`, `ghostty`, `wezterm`, `xterm` and `x-terminal-emulator`. Set
-`WEATHER_PLUS_TERMINAL` to one of those names to override the choice. Its
+`WEATHER_PLUS_TERMINAL` to one of those names to override the choice. tmaps'
 config, tile cache and saved view are isolated under
-`~/.cache/weather-plus/terminal-map/`, so your own tmaps places and last
-view are untouched. If tmaps is missing, the button simply logs a hint in
-the shell journal; nothing else changes.
+`~/.cache/weather-plus/terminal-map/`, so your own tmaps places and last view
+are untouched. Only coordinates rounded to four decimals are handed over —
+never the place name or any radar frame.
 
 ## Development
 
-`Service.qml` is the one data source (fetching, cache, radar, IPC) behind
-every monitor's `BarWidget.qml` (the pill) and `Panel.qml` (the popout, only
-loaded while open). `Model.js` holds the pure logic as plain JavaScript.
+`BarWidget.qml` (the pill) is loaded once per monitor and hosts two panels:
+`simple/Panel.qml` is the compact popup from the built-in weather widget, and
+`Panel.qml` is the full Weather Plus view it opens through the **Details**
+button. The Weather Plus panel is only built while it is needed; its data
+lives in `Service.qml`, the one data source (fetching, cache, radar, IPC)
+behind every monitor. `Model.js` and `simple/Model.js` hold the pure logic as
+plain JavaScript.
 
 ```sh
 npm test                    # model, shader build, Qt and service tests

@@ -19,7 +19,7 @@ import "Model.js" as Model
 // rebuilds the rows whose content changed.
 Panel {
   id: root
-  moduleName: "weather-plus"
+  moduleName: "fgm.weather"
   // Service.qml owns the omarchy.weather IPC target.
   manageIpc: false
 
@@ -83,6 +83,7 @@ Panel {
     // An IPC command (`radar`, `edit`) that summoned this panel.
     var action = root.service ? root.service.takePendingAction() : ""
     if (action === "radar") root.radarOpen = true
+    if (action === "terminalWindow") Qt.callLater(root.openTerminalWindow)
     if (action === "edit" || !root.hasLocation) Qt.callLater(root.startEditingLocation)
   }
 
@@ -100,6 +101,8 @@ Panel {
       tempBig.opacity = 1
       tempBig.shown = tempBig.current
       if (editingLocation) cancelEditingLocation()
+    } else if (mapMode === "terminal") {
+      Qt.callLater(root.syncTerminalFrame)
     }
     reportViewer()
   }
@@ -122,15 +125,24 @@ Panel {
   Timer {
     id: sizeReport
     interval: 0
-    onTriggered: root.reportViewer()
+    onTriggered: {
+      root.reportViewer()
+      root.syncTerminalFrame()
+    }
   }
 
   readonly property string viewerId: "panel-" + Math.floor(Math.random() * 1e9)
 
   function reportViewer() {
     if (!service) return
-    service.updateViewer(viewerId, { open: opened, radarOpen: opened && radarOpen,
+    service.updateViewer(viewerId, { open: opened,
+                                     radarOpen: opened && radarOpen && root.mapMode === "visual",
                                      width: yrMapWidth, height: yrMapHeight })
+  }
+
+  onMapModeChanged: {
+    reportViewer()
+    Qt.callLater(root.syncTerminalFrame)
   }
 
   Component.onDestruction: if (service) service.removeViewer(viewerId)
@@ -141,6 +153,7 @@ Panel {
     function onPanelCommand(name) {
       if (!root.opened) return
       if (name === "radar") root.radarOpen = true
+      else if (name === "terminalWindow") root.openTerminalWindow()
       else if (name === "edit") root.startEditingLocation()
     }
     // A picked place's forecast has arrived: close the search.
@@ -162,7 +175,24 @@ Panel {
   readonly property string cacheDir: service ? service.cacheDir : ""
   readonly property string tilesDir: service ? service.tilesDir : ""
 
-  readonly property bool yrRadarActive: opened && radarOpen && !!service && service.yrRadarActive
+  // Map mode and its braille frame come from the service, so switching the
+  // panel or using the shell command shows the same view.
+  readonly property string mapMode: service ? service.mapMode : "visual"
+  readonly property string terminalFrame: service ? service.terminalFrame : ""
+  readonly property string terminalLabels: service ? service.terminalLabels : ""
+  readonly property bool terminalFrameBusy: service ? service.terminalFrameBusy : false
+  readonly property string terminalFrameError: service ? service.terminalFrameError : ""
+  readonly property real terminalZoom: service ? service.terminalZoom : 10
+  readonly property string terminalLoadingText: !root.hasLocation ? root.t.noLocation
+    : root.terminalFrameBusy ? root.t.terminalLoading : ""
+
+  function setMapMode(mode) { if (service) service.setMapMode(mode) }
+  function zoomTerminal(delta) { if (service) service.zoomTerminalMap(delta) }
+  function panTerminal(dx, dy) { if (service) service.panTerminalMap(dx, dy) }
+  function recenterTerminal() { if (service) service.recenterTerminalMap() }
+
+  readonly property bool yrRadarActive: opened && radarOpen && mapMode === "visual"
+    && !!service && service.yrRadarActive
 
   readonly property int mapStep: service ? service.mapStep : Model.MAP_DEFAULT_STEP
   readonly property var mapViewState: yrRadarActive ? service.mapViewState : null
@@ -200,6 +230,42 @@ Panel {
     ? Model.mapLabels(service.mapPlaces, mapViewState, yrMapWidth, yrMapHeight,
                       lang, mapLabelMetrics.averageCharacterWidth, location.name)
     : []
+
+  // Braille cells use the panel's monospace font; a cell is one character
+  // wide and (roughly) one font line tall. The helper renders that grid.
+  FontMetrics {
+    id: terminalMetrics
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
+  readonly property int terminalCols: Math.max(10, Math.min(400,
+    Math.floor((yrMapWidth - 8) / Math.max(1, terminalMetrics.averageCharacterWidth))))
+  readonly property int terminalRows: Math.max(5, Math.min(300,
+    Math.floor((yrMapHeight - 8) / Math.max(1, terminalMetrics.height))))
+
+  function syncTerminalFrame() {
+    if (!service || mapMode !== "terminal" || !opened) return
+    service.configureTerminalFrame(terminalCols, terminalRows)
+    service.scheduleTerminalFrame()
+  }
+
+  onTerminalColsChanged: Qt.callLater(root.syncTerminalFrame)
+  onTerminalRowsChanged: Qt.callLater(root.syncTerminalFrame)
+
+  function terminalMapGeometry() {
+    var pos = radarBox ? radarBox.mapToItem(null, 0, 0) : Qt.point(0, 0)
+    var win = Window.window
+    return {
+      x: Math.round((win ? win.x : 0) + pos.x),
+      y: Math.round((win ? win.y : 0) + pos.y),
+      width: radarBox ? Math.round(radarBox.width) : 0,
+      height: radarBox ? Math.round(radarBox.height) : 0
+    }
+  }
+
+  function openTerminalWindow() {
+    if (service) service.openTerminalMap(root.terminalMapGeometry())
+  }
 
   // ---------------------------------------------------------------- location search
 
@@ -316,7 +382,7 @@ Panel {
   readonly property real radarFitScale: {
     if (!(panel.availableCardHeight > 0)) return 1
     var room = panel.availableCardHeight - panel.verticalContentInset - radarPane.spacing - Style.space(8)
-      - radarStatus.implicitHeight - credits.implicitHeight - 2
+      - radarStatus.implicitHeight - mapFooter.implicitHeight - 2
     return Math.max(0.25, Math.min(1, room / radarMapHeight))
   }
 
@@ -553,7 +619,7 @@ Panel {
     contentWidth: panel.fittedContentWidth(root.forecastWidth
       + (root.radarOpen ? root.radarGap + Math.round(root.radarMapWidth * root.radarFitScale) : 0))
     contentHeight: panel.fittedContentHeight(Math.max(weatherColumn.implicitHeight,
-      root.radarOpen ? radarPane.implicitHeight + Style.space(8) + credits.implicitHeight : 0))
+      root.radarOpen ? radarPane.implicitHeight + Style.space(8) + mapFooter.implicitHeight : 0))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -563,7 +629,12 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onMoveRequested: function(dx, dy) {
-        // → / l opens the radar side panel, ← / h closes it.
+        // In the terminal view the arrows pan the braille map; with the
+        // radar they still open/close the side panel.
+        if (root.mapMode === "terminal" && root.radarOpen) {
+          root.panTerminal(dx, dy)
+          return
+        }
         if (dx > 0 && !root.radarOpen) { root.radarOpen = true; return }
         if (dx < 0 && root.radarOpen) { root.radarOpen = false; return }
         var maxY = Math.max(0, weatherScroll.contentHeight - weatherScroll.height)
@@ -571,8 +642,13 @@ Panel {
       }
       onTextKey: function(key) {
         if (key === "r") root.refresh(true)
-        else if ((key === "+" || key === "=") && root.yrRadarActive) root.zoomMap(1)
-        else if (key === "-" && root.yrRadarActive) root.zoomMap(-1)
+        else if (key === "+" || key === "=") {
+          if (root.mapMode === "terminal") root.zoomTerminal(0.6)
+          else if (root.yrRadarActive) root.zoomMap(1)
+        } else if (key === "-") {
+          if (root.mapMode === "terminal") root.zoomTerminal(-0.6)
+          else if (root.yrRadarActive) root.zoomMap(-1)
+        }
         // Video-player keys: step a frame (pauses), play/pause.
         else if (key === "," && root.yrRadarActive) root.stepFrame(-1)
         else if (key === "." && root.yrRadarActive) root.stepFrame(1)
@@ -1513,7 +1589,8 @@ Panel {
               width: terminalToggleText.implicitWidth + Style.space(14)
               height: parent.height - Style.space(8)
               radius: Style.cornerRadius
-              color: terminalToggleArea.containsMouse ? Style.hoverFillFor(root.fg, Color.accent) : "transparent"
+              color: terminalToggleArea.containsMouse || root.mapMode === "terminal"
+                ? Style.hoverFillFor(root.fg, Color.accent) : "transparent"
 
               Text {
                 id: terminalToggleText
@@ -1530,7 +1607,7 @@ Panel {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: if (root.service) root.service.openTerminalMap()
+                onClicked: root.setMapMode("terminal")
               }
             }
 
@@ -2040,6 +2117,15 @@ Panel {
             sourceComponent: yrMapComponent
           }
 
+          // The optional braille view, in exactly the same box.
+          Loader {
+            id: terminalMapLoader
+            anchors.fill: parent
+            anchors.margins: 1
+            active: root.opened && root.radarOpen && root.mapMode === "terminal" && root.hasLocation
+            sourceComponent: terminalMapComponent
+          }
+
           // The map needs a place to centre on.
           Text {
             anchors.centerIn: parent
@@ -2135,21 +2221,203 @@ Panel {
         }
       }
 
-      // The one place for credits: the app, the base map and the radar.
-      // Bottom right, level with the footer's sun and moon.
-      Text {
-        id: credits
+      // Footer under the map: credits on the left, a two-way switch for the
+      // visual radar / braille terminal view, and a pop-out for tmaps.
+      Row {
+        id: mapFooter
         visible: root.radarOpen
         // Right-aligned with the map (which can be narrower than its pane).
         x: radarPane.x + radarBox.width - width - Style.space(4)
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round((sunRow.implicitHeight - implicitHeight) / 2)
-        textFormat: Text.PlainText
-        text: root.view.attribution + (root.service && !root.service.yrCoverage
-                                       ? Model.RV_ATTRIBUTION : Model.MAP_ATTRIBUTION)
-        color: root.faint
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
+        spacing: Style.space(8)
+
+        Text {
+          id: credits
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.min(implicitWidth,
+                          Math.max(60, radarBox.width - mapModeButtons.width - Style.space(20)))
+          textFormat: Text.PlainText
+          text: root.view.attribution + (root.mapMode === "terminal"
+                  ? Model.TERMINAL_MAP_ATTRIBUTION
+                  : root.service && !root.service.yrCoverage
+                    ? Model.RV_ATTRIBUTION : Model.MAP_ATTRIBUTION)
+          color: root.faint
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+        }
+
+        component MapModeButton: Rectangle {
+          required property string label
+          required property bool selected
+          signal clicked()
+          width: buttonText.implicitWidth + Style.space(12)
+          height: Style.space(18)
+          radius: Style.cornerRadius
+          color: selected ? Style.hoverFillFor(root.fg, Color.accent)
+            : mouse.containsMouse ? Style.hoverFillFor(root.fg, Color.accent)
+            : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.05)
+
+          Text {
+            id: buttonText
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: parent.label
+            color: parent.selected ? root.fg : root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+          MouseArea {
+            id: mouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: parent.clicked()
+          }
+        }
+
+        Row {
+          id: mapModeButtons
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: 2
+
+          MapModeButton {
+            label: root.t.visualMap
+            selected: root.mapMode === "visual"
+            onClicked: root.setMapMode("visual")
+          }
+          MapModeButton {
+            label: root.t.terminalMap
+            selected: root.mapMode === "terminal"
+            onClicked: root.setMapMode("terminal")
+          }
+          MapModeButton {
+            visible: root.mapMode === "terminal"
+            label: "↗"
+            selected: false
+            onClicked: root.openTerminalWindow()
+          }
+        }
+      }
+
+      // Terminal view: one braille frame rendered by the Rust helper, drawn
+      // in the same box and colour as the radar. No second window is created
+      // unless the ↗ button asks for the full tmaps TUI.
+      Component {
+        id: terminalMapComponent
+
+        Item {
+          anchors.fill: parent
+          clip: true
+
+          Rectangle {
+            anchors.fill: parent
+            color: root.mapLand
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            // Wheel zoom on the braille frame goes through the same clamped
+            // service helper as the buttons and the keyboard. A mouse notch
+            // is 0.6; smaller trackpad deltas still move by at least 0.1.
+            onWheel: function(wheel) {
+              if (wheel.angleDelta.y === 0) return
+              var steps = Math.max(-1, Math.min(1, wheel.angleDelta.y / 120))
+              root.zoomTerminal(Math.sign(steps) * Math.max(0.1, Math.abs(steps) * 0.6))
+              wheel.accepted = true
+            }
+          }
+
+          Text {
+            anchors.fill: parent
+            anchors.margins: 4
+            visible: root.terminalFrame !== ""
+            text: root.terminalFrame
+            textFormat: Text.PlainText
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            lineHeightMode: Text.FixedHeight
+            lineHeight: terminalMetrics.height
+            color: root.fg
+            wrapMode: Text.NoWrap
+            horizontalAlignment: Text.AlignLeft
+            verticalAlignment: Text.AlignTop
+          }
+
+          // The SDK's place names are plain characters in their own layer.
+          // Painting them in the theme accent keeps cities and neighbourhoods
+          // readable against the braille basemap without a second renderer.
+          Text {
+            anchors.fill: parent
+            anchors.margins: 4
+            z: 1
+            visible: root.terminalLabels !== ""
+            text: root.terminalLabels
+            textFormat: Text.PlainText
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            lineHeightMode: Text.FixedHeight
+            lineHeight: terminalMetrics.height
+            color: Color.accent
+            wrapMode: Text.NoWrap
+            horizontalAlignment: Text.AlignLeft
+            verticalAlignment: Text.AlignTop
+          }
+
+          Text {
+            anchors.centerIn: parent
+            visible: root.terminalFrame === ""
+            textFormat: Text.PlainText
+            text: root.terminalFrameError !== "" ? root.terminalFrameError
+              : root.terminalLoadingText
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            width: parent.width - Style.space(24)
+          }
+
+          Row {
+            anchors.right: parent.right
+            anchors.rightMargin: Style.space(6)
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Style.space(6)
+            spacing: 2
+
+            component MapKey: Rectangle {
+              required property string label
+              signal clicked()
+              width: keyText.implicitWidth + Style.space(12)
+              height: Style.space(20)
+              radius: Style.cornerRadius
+              color: keyMouse.containsMouse ? Style.hoverFillFor(root.fg, Color.accent)
+                : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10)
+              Text {
+                id: keyText
+                anchors.centerIn: parent
+                text: parent.label
+                textFormat: Text.PlainText
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              MouseArea {
+                id: keyMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: parent.clicked()
+              }
+            }
+
+            MapKey { label: "−"; onClicked: root.zoomTerminal(-0.6) }
+            MapKey { label: root.terminalZoom.toFixed(1); onClicked: root.recenterTerminal() }
+            MapKey { label: "+"; onClicked: root.zoomTerminal(0.6) }
+          }
+        }
       }
 
       Component {

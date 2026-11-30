@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "weather-plus",
-  "name": "Weather Plus",
-  "version": "1.4.0",
-  "author": "nameproof",
+  "id": "fgm.weather",
+  "name": "My Weather",
+  "version": "2.0.0",
+  "author": "fgm",
   "license": "MIT",
-  "description": "Weather bar with a detailed forecast and a lazy-loaded radar map that follows any place, replacing the built-in weather widget.",
+  "description": "Weather pill with detail popup, and the full Weather Plus forecast and radar view behind its Details button.",
   "kinds": [
     "service",
     "bar-widget"
@@ -18,11 +18,12 @@
     "clonedFrom": "omarchy.weather"
   },
   "barWidget": {
-    "displayName": "Weather Plus",
-    "description": "Weather pill with forecast panel",
+    "displayName": "My Weather",
+    "description": "Weather pill with detail popup and Weather Plus forecast/radar",
     "category": "Info",
     "allowMultiple": false,
     "defaultSection": "center",
+    "settingsForm": "weatherSettings",
     "defaults": {
       "hourStep": 3,
       "hourlyDays": 3,

@@ -12,7 +12,10 @@
 // local wall-clock time, which comes from the JS engine's zone (the system
 // zone inside the shell, TZ=... under node).
 
-var PLUGIN_ID = "weather-plus"
+var PLUGIN_ID = "fgm.weather"
+// The cache kept its pre-merge name, so the radar tiles and forecast cache
+// (up to ~100 MB) survive the merge into fgm.weather.
+var CACHE_ID = "weather-plus"
 // Identifies us to MET and yr.no (MET's terms ask for it): id and version
 // from the manifest the shell hands the service, plus where to reach us.
 function userAgent(manifest) {
@@ -84,7 +87,9 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["en timme", "1½ timme", "två timmar"],
     radar: "Radar",
+    visualMap: "Visuell",
     terminalMap: "Terminal",
+    terminalLoading: "Ritar karta…",
     radarLoading: "Hämtar radar…",
     radarNow: "Nu",
     radarFrom: "Radar från {time}",
@@ -143,7 +148,9 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["en time", "1½ time", "to timer"],
     radar: "Radar",
+    visualMap: "Visuell",
     terminalMap: "Terminal",
+    terminalLoading: "Tegner kart…",
     radarLoading: "Henter radar…",
     radarNow: "Nå",
     radarFrom: "Radar fra {time}",
@@ -201,7 +208,9 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["en time", "1½ time", "to timer"],
     radar: "Radar",
+    visualMap: "Visuell",
     terminalMap: "Terminal",
+    terminalLoading: "Tegner kart…",
     radarLoading: "Henter radar…",
     radarNow: "Nu",
     radarFrom: "Radar fra {time}",
@@ -262,7 +271,9 @@ var STRINGS = {
     nowcastMinutes: "{n} min kuluttua",
     nowcastHours: ["tunnin kuluttua", "1½ tunnin kuluttua", "kahden tunnin kuluttua"],
     radar: "Tutka",
+    visualMap: "Visuaalinen",
     terminalMap: "Terminaali",
+    terminalLoading: "Piirretään karttaa…",
     radarLoading: "Ladataan tutkaa…",
     radarNow: "Nyt",
     radarFrom: "Tutka klo {time}",
@@ -320,7 +331,9 @@ var STRINGS = {
     nowcastMinutes: "{n} min",
     nowcastHours: ["an hour", "1½ hours", "two hours"],
     radar: "Radar",
+    visualMap: "Visual",
     terminalMap: "Terminal",
+    terminalLoading: "Rendering map…",
     radarLoading: "Loading radar…",
     radarNow: "Now",
     radarFrom: "Radar from {time}",
@@ -2410,6 +2423,7 @@ var MAP_TILE_FILE_PX = { 5: 392, 6: 512, 7: 512 }
 var MAP_ATTRIBUTION = " · OpenStreetMap · yr.no"
 // RainViewer's public API requires this exact credit.
 var RV_ATTRIBUTION = " · OpenStreetMap · Weather data by RainViewer"
+var TERMINAL_MAP_ATTRIBUTION = " · OpenStreetMap · OpenFreeMap · TerminalMap"
 // Zoom steps: which tiles, drawn at how many px per tile. Step 1 draws the
 // zoom-6 tiles at 181 px (≈ zoom 5.5: shrinking keeps them sharp). Across
 // the 659 px map: ≈1700 km, 1200 km, 850 km, 425 km. Their zooms are the
@@ -3109,9 +3123,17 @@ function terminalMapCommand(latitude, longitude, zoom, geometry, appId) {
     + '      sleep 0.1\n'
     + '    done\n'
     + '    if [[ -n $addr ]]; then\n'
-    + '      hyprctl dispatch setfloating "class:$app_id" >/dev/null 2>&1 || true\n'
-    + '      hyprctl dispatch resizewindowpixel exact "$w" "$h","class:$app_id" >/dev/null 2>&1 || true\n'
-    + '      hyprctl dispatch movewindowpixel exact "$x" "$y","class:$app_id" >/dev/null 2>&1 || true\n'
+    + '      win="address:$addr"\n'
+    + '      lua=$(hyprctl repl \'return type(hl.dsp.window.move)\' 2>/dev/null || true)\n'
+    + '      if [[ $lua == function ]]; then\n'
+    + '        hyprctl dispatch "hl.dsp.window.float({ action = \\"on\\", window = \\"$win\\" })" >/dev/null 2>&1 || true\n'
+    + '        hyprctl dispatch "hl.dsp.window.resize({ x = $w, y = $h, window = \\"$win\\" })" >/dev/null 2>&1 || true\n'
+    + '        hyprctl dispatch "hl.dsp.window.move({ x = $x, y = $y, window = \\"$win\\" })" >/dev/null 2>&1 || true\n'
+    + '      else\n'
+    + '        hyprctl dispatch setfloating "class:$app_id" >/dev/null 2>&1 || true\n'
+    + '        hyprctl dispatch resizewindowpixel exact "$w" "$h","class:$app_id" >/dev/null 2>&1 || true\n'
+    + '        hyprctl dispatch movewindowpixel exact "$x" "$y","class:$app_id" >/dev/null 2>&1 || true\n'
+    + '      fi\n'
     + '    fi\n'
     + '  fi\n'
     + 'fi\n'
@@ -3174,6 +3196,7 @@ function notification(view) {
 if (typeof module !== "undefined") {
   module.exports = {
     PLUGIN_ID: PLUGIN_ID,
+    CACHE_ID: CACHE_ID,
     YR_RADAR_OBS_INDEX: YR_RADAR_OBS_INDEX,
     YR_RADAR_NOWCAST_INDEX: YR_RADAR_NOWCAST_INDEX,
     YR_RADAR_ZOOM: YR_RADAR_ZOOM,
@@ -3186,6 +3209,7 @@ if (typeof module !== "undefined") {
     mapTileDecodePx: mapTileDecodePx,
     MAP_ATTRIBUTION: MAP_ATTRIBUTION,
     RV_ATTRIBUTION: RV_ATTRIBUTION,
+    TERMINAL_MAP_ATTRIBUTION: TERMINAL_MAP_ATTRIBUTION,
     MAP_ZOOM_STEPS: MAP_ZOOM_STEPS,
     MAP_DEFAULT_STEP: MAP_DEFAULT_STEP,
     clampMapStep: clampMapStep,

@@ -67,7 +67,7 @@ Scope {
   }
 
   readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache"))
-    + "/" + Model.PLUGIN_ID
+    + "/" + Model.CACHE_ID
   readonly property string tilesDir: cacheDir + "/tiles"
 
   // ---------------------------------------------------------------- viewers
@@ -108,6 +108,8 @@ Scope {
   // Null follows the chosen place; an object is a user pan.
   property var terminalCenter: null
   property string terminalFrame: ""
+  // Place names arrive as a second, same-sized layer from the renderer.
+  property string terminalLabels: ""
   property string terminalFrameError: ""
   property bool terminalFrameBusy: false
   property bool terminalFramePending: false
@@ -181,8 +183,6 @@ Scope {
     terminalFrameProc.running = true
   }
 
-  onLocationChanged: if (mapMode === "terminal" && !terminalCenter) scheduleTerminalFrame()
-
   // The pointer is on a bar widget, so its panel may open next: check what
   // opening would (the nowcast at the open cadence), so a fresh value is
   // often in before the click.
@@ -247,6 +247,7 @@ Scope {
   onLocationChanged: {
     rebuild()
     maybeFetch(false)
+    if (mapMode === "terminal" && !terminalCenter) scheduleTerminalFrame()
   }
 
   function locationForRequests() {
@@ -1236,9 +1237,12 @@ Scope {
     function visual(): void { root.setMapMode("visual") }
     function terminal(): void {
       root.setMapMode("terminal")
-      if (!root.anyOpen && root.shell) root.shell.summon(root.pluginId)
+      // The terminal map lives in the full Weather Plus view, not the pill's
+      // simple popup.
+      root.openPanelWith("terminal")
     }
-    function terminalWindow(): void { root.openTerminalMap() }
+    // The panel knows the map box's screen rect; hand the request to it.
+    function terminalWindow(): void { root.openPanelWith("terminalWindow") }
     // Switch to the next or previous favourite place.
     function favorite(direction: string): void { root.stepFavorite(direction === "previous" ? -1 : 1) }
     // For scripts: "Alingsås · Klart 12° · Vind 2 m/s S · …" and "12°".
@@ -1511,7 +1515,11 @@ Scope {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        root.terminalFrame = text
+        // The renderer separates braille from labels with a record separator.
+        var marker = "\n" + String.fromCharCode(30) + "\n"
+        var at = text.indexOf(marker)
+        root.terminalFrame = at < 0 ? text : text.slice(0, at)
+        root.terminalLabels = at < 0 ? "" : text.slice(at + marker.length)
         root.terminalFrameBusy = false
       }
     }
