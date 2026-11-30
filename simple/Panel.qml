@@ -662,7 +662,7 @@ Panel {
 
         Column {
           id: heroRight
-          width: Math.max(Style.space(190), weatherStats.implicitWidth)
+          width: Style.space(200)
           anchors.right: parent.right
           anchors.rightMargin: Style.space(20)
           anchors.verticalCenter: parent.verticalCenter
@@ -775,10 +775,11 @@ Panel {
             }
           }
 
-          Row {
+          Flow {
             id: weatherStats
             visible: !!root.current
-            spacing: Style.space(36)
+            width: Style.space(200)
+            spacing: Style.space(12)
 
             Column {
               spacing: Style.space(5)
