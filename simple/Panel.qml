@@ -612,6 +612,8 @@ Panel {
           id: heroLeft
           anchors.left: parent.left
           anchors.leftMargin: Style.space(16)
+          anchors.right: heroRight.left
+          anchors.rightMargin: Style.space(12)
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(16)
 
@@ -692,6 +694,8 @@ Panel {
               font.pixelSize: Style.font.body
               font.letterSpacing: 1
               anchors.verticalCenter: parent.verticalCenter
+              elide: Text.ElideRight
+              width: Math.min(implicitWidth, Style.space(150))
             }
           }
 
