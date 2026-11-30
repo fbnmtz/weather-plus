@@ -670,6 +670,8 @@ Panel {
 
           Row {
             visible: !root.editingLocation && root.reportLocation !== ""
+            anchors.left: parent.left
+            anchors.leftMargin: Style.space(5)
             spacing: Style.space(6)
 
             TapHandler {
