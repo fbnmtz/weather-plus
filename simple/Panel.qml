@@ -1234,21 +1234,33 @@ Panel {
         color: Commons.Color.popups.background
         z: 10
 
-        Flickable {
+        Column {
           anchors.fill: parent
           anchors.margins: Style.space(16)
-          contentWidth: width
-          contentHeight: editorColumn.implicitHeight
-          clip: true
-          boundsBehavior: Flickable.StopAtBounds
-          interactive: contentHeight > height
+          spacing: Style.space(10)
 
-          Column {
-            id: editorColumn
+          // Header with close (X) fixed
+          Item {
             width: parent.width
-            spacing: Style.space(10)
+            height: Style.space(28)
 
-          // Tabs
+            Text {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              text: "✕"
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.title
+              MouseArea {
+                anchors.fill: parent
+                anchors.margins: -Style.space(6)
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.cityEditorOpen = false
+              }
+            }
+          }
+
+          // Tabs (fixed)
           Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Style.space(10)
@@ -1303,6 +1315,20 @@ Panel {
             color: root.bar.foreground
             opacity: 0.18
           }
+
+          Flickable {
+            width: parent.width
+            height: parent.height - (Style.space(28) + Style.space(10) + (displayTabText.implicitHeight + Style.space(10)) + Style.spacing.hairline + Style.space(10) * 4)
+            contentWidth: width
+            contentHeight: configContentCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            Column {
+              id: configContentCol
+              width: parent.width
+              spacing: Style.space(14)
 
           // Display tab content
           Column {
@@ -1571,22 +1597,11 @@ Panel {
             }
           }
 
-          Button {
-            text: strings.t("close")
-            anchors.horizontalCenter: parent.horizontalCenter
-            fontSize: Style.font.bodySmall
-            horizontalPadding: Style.space(12)
-            verticalPadding: Style.space(4)
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            bordered: true
-            onClicked: root.cityEditorOpen = false
-          }
           }
         }
       }
+    }
   }
-  }
-  }
-
+}
+}
 }
