@@ -189,6 +189,8 @@ Panel {
     root.bar.shell.updateEntryInline(root.moduleName || "weather-plus", { unit: unitVal })
   }
 
+
+
   // With nothing configured, where geo.omarchy.org places this network, in the
   // same shape. Kept when a later lookup fails.
   property var detectedLocationState: ({ name: "", latitude: null, longitude: null })
@@ -1263,7 +1265,7 @@ Panel {
               Text {
                 id: displayTabText
                 anchors.centerIn: parent
-                text: strings.t("displayIconTab")
+                text: strings.t("appearanceTab")
                 color: root.bar.foreground
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.body
@@ -1350,6 +1352,66 @@ Panel {
                   }
                 }
               }
+            }
+
+            Rectangle {
+              width: parent.width
+              height: Style.spacing.hairline
+              color: root.bar.foreground
+              opacity: 0.15
+            }
+
+            Text {
+              text: strings.t("temperatureUnit").toUpperCase()
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+            }
+
+            Row {
+              spacing: Style.space(8)
+              Repeater {
+                model: [{label: "Auto", val: ""}, {label: "°C", val: "metric"}, {label: "°F", val: "imperial"}]
+                Rectangle {
+                  required property var modelData
+                  width: unitLabel.implicitWidth + Style.space(20)
+                  height: unitLabel.implicitHeight + Style.space(10)
+                  radius: Style.cornerRadius
+                  color: root.setting("unit", "") === modelData.val
+                    ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.22)
+                    : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.06)
+                  border.width: 1
+                  border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, root.setting("unit", "") === modelData.val ? 0.5 : 0.25)
+
+                  Text {
+                    id: unitLabel
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: modelData.label
+                    color: root.bar.foreground
+                    font.family: root.bar.fontFamily
+                    font.pixelSize: Style.font.body
+                    font.bold: root.setting("unit", "") === modelData.val
+                  }
+
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.setUnit(modelData.val)
+                  }
+                }
+              }
+            }
+
+            Text {
+              text: strings.t("tapTempToggle")
+              color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.6)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
             }
           }
 
