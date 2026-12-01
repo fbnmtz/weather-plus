@@ -10,10 +10,10 @@ Clicking the pill opens the compact weather popup. Its footer has a
 forecast, warnings and the map. The map opens as a text (braille) map by
 default; the animated radar is one click away in the same footer.
 
-The compact popup also includes a **city editor** (gear icon) to manage world-clock cities
-shown in the stepper: search and add cities, remove them, and reorder by dragging (persisted
-in Omarchy’s `shell.json` via the world-clock/Elsewhen city list). The popup resets to the
-home/current city when opened.
+The compact popup includes a **city editor** (gear icon) to manage world-clock cities
+from the world clock (Elsewhen) list stored in `~/.config/omarchy/shell.json`: search and add
+cities, remove them, and reorder by dragging. The editor has **Appearance** and **Cities** tabs
+(bar display and temperature unit in Appearance). The popup resets to the home/current city when opened.
 
 Forecasts and place search work anywhere. The radar map follows the chosen
 place: inside yr.no's Nordic coverage it uses yr.no's radar (observations,
@@ -65,14 +65,14 @@ Just click around, some advanced motions do exist however:
 | Left click | Open or close the compact weather popup |
 | **Details** at the bottom of the compact popup | Open the full Weather Plus forecast and radar view |
 | ‹ / › in the compact popup footer | Step through the cities tracked in the world clock (Elsewhen); the bar and **Details** follow the chosen city |
-| Gear (⚙) in the compact popup | Open the city editor: search/add cities, remove (`×`), reorder by dragging the `≡` handle (saved to `~/.config/omarchy/shell.json`) |
+| Gear (⚙) in the compact popup | Open the city editor (Appearance/Cities tabs): manage world-clock cities (search/add, remove, reorder) saved in `~/.config/omarchy/shell.json`; set bar display and temperature unit in **Appearance** |
+| Click the temperature | Toggle between Celsius and Fahrenheit |
 | On open | The compact popup starts on the world clock's current (home) city |
 | Right click | Notification with current weather |
 | Middle click, or `r` in the panel | Refresh now |
 | Click the place name, or Enter in the panel | Search for a location, or pick a favourite |
 | Click the ☆ / ★ on a search result | Add or remove that place as a favourite |
 | Click a warning | Show the advice that comes with it |
-| Bar display | In the city editor (or `shell.json` `barDisplay`) choose what the bar shows: icon, temperature, or icon+temperature |
 | Click **Radar ‹**, or → / `l` in the panel (← / `h` closes) | Hide/show the map beside the forecast (shown by default) |
 | **Terminal** / **Visual** at the bottom of the map | Switch between the braille OSM frame (default) and the animated radar |
 | **↗** (in Terminal mode) | Open the full tmaps TUI in a terminal near the map |
