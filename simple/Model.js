@@ -307,14 +307,15 @@ function parseWorldClockCities(raw) {
       for (var i = 0; i < found.cities.length; i++) {
         var c = found.cities[i]
         if (!c || typeof c !== "object") continue
-        var lat = parseFloat(c.lat)
-        var lon = parseFloat(c.lon)
+        var lat = parseFloat(c.lat != null ? c.lat : c.latitude)
+        var lon = parseFloat(c.lon != null ? c.lon : (c.longitude != null ? c.longitude : c.long))
         if (isNaN(lat) || isNaN(lon)) continue
         cities.push({ name: String(c.name || "").replace(/^\s+|\s+$/g, ""), latitude: lat, longitude: lon })
       }
       if (found.here && typeof found.here === "object") {
         var hi = found.here
-        var hlat = parseFloat(hi.lat), hlon = parseFloat(hi.lon)
+        var hlat = parseFloat(hi.lat != null ? hi.lat : hi.latitude)
+        var hlon = parseFloat(hi.lon != null ? hi.lon : (hi.longitude != null ? hi.longitude : hi.long))
         for (var j = 0; j < cities.length; j++) {
           if (cities[j].name === String(hi.name || "") && cities[j].latitude === hlat && cities[j].longitude === hlon) { hereIndex = j; break }
         }

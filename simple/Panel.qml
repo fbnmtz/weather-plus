@@ -171,7 +171,10 @@ Panel {
   property bool citySearchPending: false
   property string citySearchActive: ""
 
-  function toggleCityEditor() { cityEditorOpen = !cityEditorOpen }
+  function toggleCityEditor() { 
+    if (!cityEditorOpen) worldClockFile.reload()
+    cityEditorOpen = !cityEditorOpen 
+  }
 
   function setBarDisplay(mode) {
     if (!root.bar || !root.bar.shell || typeof root.bar.shell.updateEntryInline !== "function") return
@@ -1223,7 +1226,7 @@ Panel {
         fontFamily: root.bar.fontFamily
         bordered: true
         focusable: true
-        onClicked: root.cityEditorOpen = !root.cityEditorOpen
+        onClicked: root.toggleCityEditor()
       }
 
       // ---- City editor overlay.
@@ -1233,6 +1236,7 @@ Panel {
         anchors.fill: parent
         color: Commons.Color.popups.background
         z: 10
+        onVisibleChanged: if (visible) worldClockFile.reload()
 
         Column {
           anchors.fill: parent
