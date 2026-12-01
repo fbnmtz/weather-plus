@@ -178,6 +178,17 @@ Panel {
     root.bar.shell.updateEntryInline(root.moduleName || "weather-plus", { barDisplay: mode })
   }
 
+  function toggleUnit() {
+    if (!root.bar || !root.bar.shell || typeof root.bar.shell.updateEntryInline !== "function") return
+    var newUnit = root.useImperial ? "metric" : "imperial"
+    root.bar.shell.updateEntryInline(root.moduleName || "weather-plus", { unit: newUnit })
+  }
+
+  function setUnit(unitVal) {
+    if (!root.bar || !root.bar.shell || typeof root.bar.shell.updateEntryInline !== "function") return
+    root.bar.shell.updateEntryInline(root.moduleName || "weather-plus", { unit: unitVal })
+  }
+
   // With nothing configured, where geo.omarchy.org places this network, in the
   // same shape. Kept when a later lookup fails.
   property var detectedLocationState: ({ name: "", latitude: null, longitude: null })
@@ -752,32 +763,41 @@ Panel {
             font.pixelSize: 64
           }
 
-          Row {
+          Item {
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(2)
-            // A reading and its unit ("13 °C") stay in that order in a
-            // right-to-left layout too, the way bidi text keeps them.
-            LayoutMirroring.enabled: false
+            width: tempRow.implicitWidth
+            height: tempRow.implicitHeight
 
-            Text {
-              id: tempBig
-              textFormat: Text.PlainText
-              text: root.reportTempNum || "—"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              // Hero temperature read-out; deliberately oversized, outside
-              // the Style.font.* scale.
-              font.pixelSize: 56
-              font.bold: true
+            Row {
+              id: tempRow
+              anchors.fill: parent
+              spacing: Style.space(2)
+              LayoutMirroring.enabled: false
+
+              Text {
+                id: tempBig
+                textFormat: Text.PlainText
+                text: root.reportTempNum || "—"
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: 56
+                font.bold: true
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: root.current ? root.tempUnit : ""
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.display
+                anchors.top: tempBig.top
+                anchors.topMargin: Style.space(10)
+              }
             }
-            Text {
-              textFormat: Text.PlainText
-              text: root.current ? root.tempUnit : ""
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.display
-              anchors.top: tempBig.top
-              anchors.topMargin: Style.space(10)
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.toggleUnit()
             }
           }
         }
@@ -1229,44 +1249,46 @@ Panel {
           // Tabs
           Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Style.space(8)
+            spacing: Style.space(10)
 
             Rectangle {
-              width: displayTabText.implicitWidth + Style.space(16)
-              height: displayTabText.implicitHeight + Style.space(8)
-              radius: Style.cornerRadius
+              width: displayTabText.implicitWidth + Style.space(20)
+              height: displayTabText.implicitHeight + Style.space(10)
+              radius: height / 2
               color: root.editorTab === "display"
-                ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
+                ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
                 : "transparent"
-              border.width: 1
-              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.35)
+              border.width: root.editorTab === "display" ? 0 : 1
+              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.3)
               Text {
                 id: displayTabText
                 anchors.centerIn: parent
-                text: strings.t("displayIconTab").toUpperCase()
+                text: strings.t("displayIconTab")
                 color: root.bar.foreground
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.body
+                font.bold: root.editorTab === "display"
               }
               MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.editorTab = "display" }
             }
 
             Rectangle {
-              width: citiesTabText.implicitWidth + Style.space(16)
-              height: citiesTabText.implicitHeight + Style.space(8)
-              radius: Style.cornerRadius
+              width: citiesTabText.implicitWidth + Style.space(20)
+              height: citiesTabText.implicitHeight + Style.space(10)
+              radius: height / 2
               color: root.editorTab === "cities"
-                ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
+                ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.2)
                 : "transparent"
-              border.width: 1
-              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.35)
+              border.width: root.editorTab === "cities" ? 0 : 1
+              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.3)
               Text {
                 id: citiesTabText
                 anchors.centerIn: parent
-                text: strings.t("cities").toUpperCase()
+                text: strings.t("cities")
                 color: root.bar.foreground
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.body
+                font.bold: root.editorTab === "cities"
               }
               MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.editorTab = "cities" }
             }
@@ -1284,32 +1306,41 @@ Panel {
           Column {
             visible: root.editorTab === "display"
             width: parent.width
-            spacing: Style.space(10)
+            spacing: Style.space(14)
+
+            Text {
+              text: "BAR DISPLAY"
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+            }
 
             Row {
-              anchors.horizontalCenter: parent.horizontalCenter
-              spacing: Style.space(6)
+              spacing: Style.space(8)
               Repeater {
                 model: ["icon", "temperature", "icon+temperature"]
                 Rectangle {
                   required property string modelData
-                  width: labelText2.implicitWidth + Style.space(16)
-                  height: labelText2.implicitHeight + Style.space(8)
+                  width: labelText2.implicitWidth + Style.space(20)
+                  height: labelText2.implicitHeight + Style.space(10)
                   radius: Style.cornerRadius
                   color: root.setting("barDisplay", "icon") === modelData
-                    ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
-                    : "transparent"
+                    ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.22)
+                    : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.06)
                   border.width: 1
-                  border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.35)
+                  border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, root.setting("barDisplay", "icon") === modelData ? 0.5 : 0.25)
 
                   Text {
                     id: labelText2
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: modelData === "icon" ? "ICON" : modelData === "temperature" ? "TEMP°C" : "ICON+TEMP°C"
+                    text: modelData === "icon" ? "Icon" : modelData === "temperature" ? "Temp" : "Icon + Temp"
                     color: root.bar.foreground
                     font.family: root.bar.fontFamily
                     font.pixelSize: Style.font.body
+                    font.bold: root.setting("barDisplay", "icon") === modelData
                   }
 
                   MouseArea {
@@ -1326,7 +1357,16 @@ Panel {
           Column {
             visible: root.editorTab === "cities"
             width: parent.width
-            spacing: Style.space(10)
+            spacing: Style.space(14)
+
+            Text {
+              text: strings.t("cities").toUpperCase()
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+            }
 
             // Current cities (scrollable).
             Flickable {
@@ -1411,6 +1451,15 @@ Panel {
                   }
                 }
               }
+            }
+
+            Text {
+              text: "ADD CITY"
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
             }
 
             // Search to add
