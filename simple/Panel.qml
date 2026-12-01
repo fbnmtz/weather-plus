@@ -36,11 +36,77 @@ Panel {
     cityIndex = worldHereIndex
   }
 
+  property string cityWriteScript: "import json,os,sys\n"
+    + "path=os.path.expanduser(\"~/.config/omarchy/shell.json\")\n"
+    + "mode=sys.argv[1]\n"
+    + "try:\n"
+    + "    data=json.load(open(path))\n"
+    + "except Exception:\n"
+    + "    sys.exit(1)\n"
+    + "def find(o):\n"
+    + "    if isinstance(o,dict):\n"
+    + "        if o.get(\"id\")==\"omarchy.elsewhen\": return o\n"
+    + "        for v in o.values():\n"
+    + "            r=find(v)\n"
+    + "            if r is not None: return r\n"
+    + "    elif isinstance(o,list):\n"
+    + "        for x in o:\n"
+    + "            r=find(x)\n"
+    + "            if r is not None: return r\n"
+    + "    return None\n"
+    + "w=find(data)\n"
+    + "if w is None: sys.exit(2)\n"
+    + "if not isinstance(w.get(\"cities\"),list): w[\"cities\"]=[]\n"
+    + "if mode==\"add\":\n"
+    + "    name=sys.argv[2]; zone=sys.argv[3]; lat=float(sys.argv[4]); lon=float(sys.argv[5]); region=sys.argv[6]\n"
+    + "    exists=any(c.get(\"name\")==name and abs(float(c.get(\"lat\",0))-lat)<0.01 and abs(float(c.get(\"lon\",0))-lon)<0.01 for c in w[\"cities\"])\n"
+    + "    if not exists: w[\"cities\"].append({\"name\":name,\"zone\":zone,\"lat\":lat,\"lon\":lon,\"region\":region})\n"
+    + "elif mode==\"remove\":\n"
+    + "    idx=int(sys.argv[2])\n"
+    + "    if 0<=idx<len(w[\"cities\"]): del w[\"cities\"][idx]\n"
+    + "elif mode==\"reorder\":\n"
+    + "    frm=int(sys.argv[2]); to=int(sys.argv[3])\n"
+    + "    if 0<=frm<len(w[\"cities\"]) and 0<=to<len(w[\"cities\"]):\n"
+    + "        item=w[\"cities\"].pop(frm)\n"
+    + "        w[\"cities\"].insert(to,item)\n"
+    + "tmp=path+\".tmp\"\n"
+    + "json.dump(data,open(tmp,\"w\"),indent=2,ensure_ascii=False)\n"
+    + "open(tmp,\"a\").write(\"\\n\")\n"
+    + "os.replace(tmp,path)\n"
+
+  Process {
+    id: cityWriteProc
+    onExited: function(exitCode) {
+      if (exitCode !== 0) console.log("cityWriteProc exit", exitCode)
+      else worldClockFile.reload()
+    }
+  }
+
+  function removeWorldCity(index) {
+    if (cityWriteProc.running) return
+    cityWriteProc.command = ["python3", "-c", root.cityWriteScript, "remove", String(index)]
+    cityWriteProc.running = true
+  }
+
+  function reorderWorldCity(fromIndex, toIndex) {
+    if (cityWriteProc.running) return
+    cityWriteProc.command = ["python3", "-c", root.cityWriteScript, "reorder", String(fromIndex), String(toIndex)]
+    cityWriteProc.running = true
+  }
+
+  function addWorldCity(place) {
+    if (!place) return
+    if (cityWriteProc.running) return
+    cityWriteProc.command = ["python3", "-c", root.cityWriteScript, "add", String(place.name), String(place.timezone || ""), String(place.latitude), String(place.longitude), String(place.region || "")]
+    cityWriteProc.running = true
+  }
+
   function open() {
     openedFromHotkey = false
     root.controller.show()
     resetCity()
     locationFile.reload()
+    worldClockFile.reload()
     root.refresh()
   }
 
@@ -49,6 +115,7 @@ Panel {
     root.controller.show()
     resetCity()
     locationFile.reload()
+    worldClockFile.reload()
     root.refresh()
   }
 
@@ -93,6 +160,22 @@ Panel {
   onCityIndexChanged: {
     if (root.hostWidget && typeof root.hostWidget.onWeatherCityChanged === "function")
       root.hostWidget.onWeatherCityChanged(selectedWorldCity)
+  }
+
+  // City editor (world-clock cities)
+  property bool cityEditorOpen: false
+  property bool draggingCity: false
+  property string editorTab: "display"
+  property string citySearchText: ""
+  property var citySearchResults: []
+  property bool citySearchPending: false
+  property string citySearchActive: ""
+
+  function toggleCityEditor() { cityEditorOpen = !cityEditorOpen }
+
+  function setBarDisplay(mode) {
+    if (!root.bar || !root.bar.shell || typeof root.bar.shell.updateEntryInline !== "function") return
+    root.bar.shell.updateEntryInline(root.moduleName || "weather-plus", { barDisplay: mode })
   }
 
   // With nothing configured, where geo.omarchy.org places this network, in the
@@ -507,6 +590,47 @@ Panel {
   }
 
   Process {
+    id: cityGeocodeProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseGeocodingResults(text)
+        var filtered = []
+        for (var i = 0; i < parsed.length; i++) {
+          var r = parsed[i]
+          var exists = false
+          for (var j = 0; j < root.worldCities.length; j++) {
+            var c = root.worldCities[j]
+            if (c.name === r.name && Math.abs(c.latitude - r.latitude) < 0.01 && Math.abs(c.longitude - r.longitude) < 0.01) { exists = true; break }
+          }
+          if (!exists) filtered.push(r)
+        }
+        root.citySearchResults = filtered
+        root.citySearchPending = false
+        if (root.citySearchText !== root.citySearchActive) Qt.callLater(root.requestCityGeocode)
+      }
+    }
+  }
+
+  Timer {
+    id: cityGeocodeDebounce
+    interval: 300
+    onTriggered: root.requestCityGeocode()
+  }
+
+  function requestCityGeocode() {
+    var query = (root.citySearchText || "").trim()
+    if (query === "") { root.citySearchResults = []; root.citySearchPending = false; return }
+    root.citySearchPending = true
+    root.citySearchActive = query
+    if (!cityGeocodeProc.running) {
+      cityGeocodeProc.command = ["curl", "-fsS", "--max-time", "5", "-A", root.openMeteoUserAgent,
+        "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(query) + "&count=10&language=en&format=json"]
+      cityGeocodeProc.running = true
+    }
+  }
+
+  Process {
     id: locationSaveProc
     onExited: function(exitCode) {
       if (exitCode !== 0 || !root.savingLocation) return
@@ -612,8 +736,6 @@ Panel {
           id: heroLeft
           anchors.left: parent.left
           anchors.leftMargin: Style.space(16)
-          anchors.right: heroRight.left
-          anchors.rightMargin: Style.space(12)
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(16)
 
@@ -662,16 +784,15 @@ Panel {
 
         Column {
           id: heroRight
-          width: Style.space(200)
-          anchors.right: parent.right
-          anchors.rightMargin: Style.space(20)
+          x: heroLeft.x + heroLeft.width + Style.space(22)
+          width: Math.min(Style.space(200), Math.max(Style.space(120), parent.width - x - Style.space(20)))
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(12)
 
           Row {
             visible: !root.editingLocation && root.reportLocation !== ""
             anchors.left: parent.left
-            anchors.leftMargin: Style.space(10)
+            anchors.leftMargin: Style.space(0)
             spacing: Style.space(6)
 
             TapHandler {
@@ -1023,12 +1144,10 @@ Panel {
           Text {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: root.selectedWorldCity ? root.selectedWorldCity.name : ""
+            text: root.worldCities.length > 0 ? ((root.cityIndex >= 0 ? root.cityIndex + 1 : 1) + "/" + root.worldCities.length) : ""
             color: root.bar.foreground
             font.family: root.bar.fontFamily
             font.pixelSize: Style.font.bodySmall
-            elide: Text.ElideRight
-            width: Math.min(implicitWidth, Style.space(120))
           }
 
           Button {
@@ -1067,6 +1186,294 @@ Panel {
         }
       }
     }
+      // ---- Settings gear: edit world-clock cities (fixed top-right).
+      Button {
+        id: citySettingsButton
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: Style.space(8)
+        anchors.rightMargin: Style.space(8)
+        text: "⚙"
+        fontSize: Style.font.body
+        horizontalPadding: Style.space(6)
+        verticalPadding: Style.space(4)
+        foreground: root.bar.foreground
+        fontFamily: root.bar.fontFamily
+        bordered: true
+        focusable: true
+        onClicked: root.cityEditorOpen = !root.cityEditorOpen
+      }
+
+      // ---- City editor overlay.
+      Rectangle {
+        id: cityEditorOverlay
+        visible: root.cityEditorOpen
+        anchors.fill: parent
+        color: Commons.Color.popups.background
+        z: 10
+
+        Flickable {
+          anchors.fill: parent
+          anchors.margins: Style.space(16)
+          contentWidth: width
+          contentHeight: editorColumn.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          interactive: contentHeight > height
+
+          Column {
+            id: editorColumn
+            width: parent.width
+            spacing: Style.space(10)
+
+          // Tabs
+          Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: Style.space(8)
+
+            Rectangle {
+              width: displayTabText.implicitWidth + Style.space(16)
+              height: displayTabText.implicitHeight + Style.space(8)
+              radius: Style.cornerRadius
+              color: root.editorTab === "display"
+                ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
+                : "transparent"
+              border.width: 1
+              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.35)
+              Text {
+                id: displayTabText
+                anchors.centerIn: parent
+                text: strings.t("displayIconTab").toUpperCase()
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+              MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.editorTab = "display" }
+            }
+
+            Rectangle {
+              width: citiesTabText.implicitWidth + Style.space(16)
+              height: citiesTabText.implicitHeight + Style.space(8)
+              radius: Style.cornerRadius
+              color: root.editorTab === "cities"
+                ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
+                : "transparent"
+              border.width: 1
+              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.35)
+              Text {
+                id: citiesTabText
+                anchors.centerIn: parent
+                text: strings.t("cities").toUpperCase()
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+              MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.editorTab = "cities" }
+            }
+          }
+
+          // Divider
+          Rectangle {
+            width: parent.width
+            height: Style.spacing.hairline
+            color: root.bar.foreground
+            opacity: 0.18
+          }
+
+          // Display tab content
+          Column {
+            visible: root.editorTab === "display"
+            width: parent.width
+            spacing: Style.space(10)
+
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: Style.space(6)
+              Repeater {
+                model: ["icon", "temperature", "icon+temperature"]
+                Rectangle {
+                  required property string modelData
+                  width: labelText2.implicitWidth + Style.space(16)
+                  height: labelText2.implicitHeight + Style.space(8)
+                  radius: Style.cornerRadius
+                  color: root.setting("barDisplay", "icon") === modelData
+                    ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.18)
+                    : "transparent"
+                  border.width: 1
+                  border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.35)
+
+                  Text {
+                    id: labelText2
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: modelData === "icon" ? "ICON" : modelData === "temperature" ? "TEMP°C" : "ICON+TEMP°C"
+                    color: root.bar.foreground
+                    font.family: root.bar.fontFamily
+                    font.pixelSize: Style.font.body
+                  }
+
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.setBarDisplay(modelData)
+                  }
+                }
+              }
+            }
+          }
+
+          // Cities tab content
+          Column {
+            visible: root.editorTab === "cities"
+            width: parent.width
+            spacing: Style.space(10)
+
+            // Current cities (scrollable).
+            Flickable {
+              width: parent.width
+              height: Math.min(contentHeight, Style.space(180))
+              contentWidth: width
+              contentHeight: citiesColumn.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              interactive: !root.draggingCity && contentHeight > height
+
+              Column {
+                id: citiesColumn
+                width: parent.width
+                spacing: Style.space(6)
+
+                Repeater {
+                  model: root.worldCities
+                  Row {
+                    required property var modelData
+                    required property int index
+                    width: parent.width
+                    spacing: Style.space(8)
+
+                    // Drag handle
+                    Item {
+                      width: Style.space(18)
+                      height: handleText.implicitHeight
+                      anchors.verticalCenter: parent.verticalCenter
+                      Text {
+                        id: handleText
+                        anchors.centerIn: parent
+                        text: "≡"
+                        color: Qt.darker(root.bar.foreground, 1.6)
+                        font.family: root.bar.fontFamily
+                        font.pixelSize: Style.font.body
+                      }
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.OpenHandCursor
+                        property real startY: 0
+                        property real startMouseY: 0
+                        onPressed: function(mouse) {
+                          root.draggingCity = true
+                          startY = parent.parent.y
+                          startMouseY = mouse.y
+                        }
+                        onPositionChanged: function(mouse) {
+                          if (pressed) parent.parent.y = startY + (mouse.y - startMouseY)
+                        }
+                        onReleased: function(mouse) {
+                          var rowH = parent.parent.height + citiesColumn.spacing
+                          var newIndex = Math.round(parent.parent.y / rowH)
+                          newIndex = Math.max(0, Math.min(root.worldCities.length - 1, newIndex))
+                          if (newIndex !== index) root.reorderWorldCity(index, newIndex)
+                          parent.parent.y = 0
+                          root.draggingCity = false
+                        }
+                      }
+                    }
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: modelData.name
+                      color: root.bar.foreground
+                      font.family: root.bar.fontFamily
+                      font.pixelSize: Style.font.body
+                      elide: Text.ElideRight
+                      width: parent.width - Style.space(90)
+                    }
+                    Button {
+                      text: "×"
+                      fontSize: Style.font.body
+                      horizontalPadding: Style.space(6)
+                      verticalPadding: Style.space(2)
+                      foreground: root.bar.foreground
+                      fontFamily: root.bar.fontFamily
+                      bordered: true
+                      onClicked: root.removeWorldCity(index)
+                    }
+                  }
+                }
+              }
+            }
+
+            // Search to add
+            TextField {
+              id: citySearchField
+              width: parent.width
+              placeholderText: strings.t("searchCityPlaceholder")
+              foreground: root.bar.foreground
+              font.family: root.bar.fontFamily
+              onTextChanged: {
+                root.citySearchText = text
+                cityGeocodeDebounce.restart()
+              }
+            }
+
+            Repeater {
+              model: root.citySearchResults
+              Row {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(8)
+
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: modelData.name + (modelData.description ? " — " + modelData.description : "")
+                  color: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  elide: Text.ElideRight
+                  width: parent.width - Style.space(80)
+                }
+                Button {
+                  text: "+"
+                  fontSize: Style.font.body
+                  horizontalPadding: Style.space(6)
+                  verticalPadding: Style.space(2)
+                  foreground: root.bar.foreground
+                  fontFamily: root.bar.fontFamily
+                  bordered: true
+                  onClicked: {
+                    root.addWorldCity({ name: modelData.name, latitude: modelData.latitude, longitude: modelData.longitude, timezone: modelData.timezone, region: modelData.description })
+                    citySearchField.text = ""
+                  }
+                }
+              }
+            }
+          }
+
+          Button {
+            text: strings.t("close")
+            anchors.horizontalCenter: parent.horizontalCenter
+            fontSize: Style.font.bodySmall
+            horizontalPadding: Style.space(12)
+            verticalPadding: Style.space(4)
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            bordered: true
+            onClicked: root.cityEditorOpen = false
+          }
+          }
+        }
+      }
   }
   }
   }

@@ -1,3 +1,9 @@
 {
-  "details": "Details"
+  "details": "Details",
+  "cities": "Cities",
+  "appearanceTab": "Appearance",
+  "searchCityPlaceholder": "Search city to add",
+  "close": "Close",
+  "tapTempToggle": "Tap temperature to switch units",
+  "temperatureUnit": "Temperature unit"
 }

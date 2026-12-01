@@ -10,23 +10,21 @@ Clicking the pill opens the compact weather popup. Its footer has a
 forecast, warnings and the map. The map opens as a text (braille) map by
 default; the animated radar is one click away in the same footer.
 
-The forecast uses Yr as the backend without making it too bloated.
-Perfect for me, might still be too much for you!
-
-Includes a weather radar that is lazy-loaded. This keeps the forecast
-light. Radar playback loads in batches like streaming platforms so
-it's still fast. Rain clouds and lightning are seen on the radar map.
+The compact popup also includes a **city editor** (gear icon) to manage world-clock cities
+shown in the stepper: search and add cities, remove them, and reorder by dragging (persisted
+in Omarchy’s `shell.json` via the world-clock/Elsewhen city list). The popup resets to the
+home/current city when opened.
 
 Forecasts and place search work anywhere. The radar map follows the chosen
 place: inside yr.no's Nordic coverage it uses yr.no's radar (observations,
 nowcast, lightning and themed masks); everywhere else it uses RainViewer's
 global radar and OpenStreetMap raster tiles. Outside the North the loop
 shows only the last two hours of scans (10-minute steps) — there is no
-nowcast, lightning or weather warning there. Places work the same way the
-built-in Omarchy weather widget does, just with added favorites.
+nowcast, lightning or weather warning there.
 
-Shows weather warnings for your location in Sweden
-(SMHI), Norway (MET Norway) and Finland (FMI).
+Shows weather warnings for your location in Sweden (SMHI), Norway (MET Norway) and Finland (FMI).
+The bar pill can show the icon, temperature, or icon+temperature (configurable in the plugin’s
+bar entry settings / city editor display selector).
 
 Follows Omarchy's theming colors, including the Radar!
 
@@ -35,10 +33,9 @@ language chosen in Omarchy, else the system locale; English for anything else.
 
 ![Bar widget](screenshots/bar-widget.png)
 
-![Compact popup with the Details button](screenshots/compact-popup.png)
+![Compact popup](screenshots/compact-popup.png)
 
-![Full Weather Plus view opened from Details](screenshots/details-view.png)
-![Full Weather Plus view opened from Details](screenshots/details-view2.png)
+![Full Weather Plus view](screenshots/details-view.png)
 
 ## Install
 
@@ -68,12 +65,14 @@ Just click around, some advanced motions do exist however:
 | Left click | Open or close the compact weather popup |
 | **Details** at the bottom of the compact popup | Open the full Weather Plus forecast and radar view |
 | ‹ / › in the compact popup footer | Step through the cities tracked in the world clock (Elsewhen); the bar and **Details** follow the chosen city |
+| Gear (⚙) in the compact popup | Open the city editor: search/add cities, remove (`×`), reorder by dragging the `≡` handle (saved to `~/.config/omarchy/shell.json`) |
 | On open | The compact popup starts on the world clock's current (home) city |
 | Right click | Notification with current weather |
 | Middle click, or `r` in the panel | Refresh now |
 | Click the place name, or Enter in the panel | Search for a location, or pick a favourite |
 | Click the ☆ / ★ on a search result | Add or remove that place as a favourite |
 | Click a warning | Show the advice that comes with it |
+| Bar display | In the city editor (or `shell.json` `barDisplay`) choose what the bar shows: icon, temperature, or icon+temperature |
 | Click **Radar ‹**, or → / `l` in the panel (← / `h` closes) | Hide/show the map beside the forecast (shown by default) |
 | **Terminal** / **Visual** at the bottom of the map | Switch between the braille OSM frame (default) and the animated radar |
 | **↗** (in Terminal mode) | Open the full tmaps TUI in a terminal near the map |
@@ -88,7 +87,7 @@ Just click around, some advanced motions do exist however:
 | `omarchy-shell omarchy.weather terminalWindow` | Open the positioned tmaps window |
 | `omarchy-shell omarchy.weather favorite next` / `favorite previous` | Switch to the next or previous favourite |
 
-Settings live on the widget's entry in `~/.config/omarchy/shell.json`
+Settings live on the widget's entry in `~/.config/omarchy/shell.json` (including `barDisplay`).
 
 ### Terminal map (optional)
 

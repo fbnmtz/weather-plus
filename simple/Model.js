@@ -62,7 +62,8 @@ function parseGeocodingResults(raw) {
         name: String(r.name),
         description: region,
         latitude: r.latitude,
-        longitude: r.longitude
+        longitude: r.longitude,
+        timezone: r.timezone || ""
       })
     }
     return out

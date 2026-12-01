@@ -31,6 +31,18 @@
     },
     "schema": [
       {
+        "key": "barDisplay",
+        "type": "enum",
+        "label": "Bar display",
+        "description": "What the bar pill shows.",
+        "options": [
+          "icon",
+          "temperature",
+          "icon+temperature"
+        ],
+        "defaultValue": "icon"
+      },
+      {
         "key": "hourStep",
         "type": "integer",
         "label": "Hour step",

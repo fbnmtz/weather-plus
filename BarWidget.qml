@@ -13,6 +13,22 @@ BarWidget {
   readonly property var service: bar && bar.shell && typeof bar.shell.serviceFor === "function"
     ? bar.shell.serviceFor(moduleName) : null
 
+  readonly property string barDisplay: setting("barDisplay", "icon")
+
+  readonly property string barIconText: {
+    var p = simpleLoader.item
+    if (!p) return ""
+    if (barDisplay === "temperature") return ""
+    return p.label || ""
+  }
+  readonly property string barLabelText: {
+    var p = simpleLoader.item
+    if (!p) return ""
+    var temp = (p.reportTempNum || "") + (p.current ? " " + p.tempUnit : "")
+    if (barDisplay === "icon") return ""
+    return temp.trim()
+  }
+
   // The Weather Plus panel is only built while it is needed (and for a few
   // seconds after closing, for its close animation and a quick reopen); all
   // its data lives in the service.
@@ -141,7 +157,7 @@ BarWidget {
     }
   }
 
-  visible: simpleLoader.item && simpleLoader.item.label !== ""
+  visible: simpleLoader.item && (barIconText !== "" || barLabelText !== "")
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -193,7 +209,8 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: simpleLoader.item ? simpleLoader.item.label : ""
+    text: barIconText
+    labelText: barLabelText
     slotSize: Style.bar.statusSlot
     // Tooltip suppressed because the panel is the detail view.
     tooltipText: ""
