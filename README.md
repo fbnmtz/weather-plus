@@ -296,7 +296,9 @@ uv run scripts/build-basemap.py   # download, extract, render, places
 ## Credits
 
 - `weather-plus` plugin by [fbnmtz](https://github.com/fbnmtz), MIT license; source: [github.com/fbnmtz/weather-plus](https://github.com/fbnmtz/weather-plus)
-- Built for the [Omarchy](https://omarchy.org) shell (Quickshell/QML); simple pill/popup originates from Omarchy's built-in `omarchy.weather`, and `manifest.json` records `omarchy.clonedFrom: omarchy.weather`
+- [Nordic Weather for Omarchy](https://github.com/nameproof/nordic-weather) by [nameproof](https://github.com/nameproof), MIT license; original `Copyright (c) 2026 nameproof`; plugin `io.github.nameproof.nordic-weather`, **Nordic Weather** v1.4.0, `omarchy.clonedFrom: omarchy.weather`, **service + bar-widget**; `weather-plus` carries forward its detailed forecast, Nordic radar, warnings, favorites, service/panel structure, and MIT-licensed code
+- Omarchy built-in **Weather** `omarchy.weather` by **Omarchy**, MIT license; v1.0.0; `Weather pill with detail popup`; `bar-widget`; `settingsForm: weatherSettings`; source `shell/plugins/panels/weather/` in [Omarchy](https://github.com/omacom/omarchy) (`https://omarchy.org`); simple pill/popup originates from `omarchy.weather`, `weather-plus` replaces it and `manifest.json` records `omarchy.clonedFrom: omarchy.weather`, and disabling/removing `weather-plus` restores it
+- Built for the [Omarchy](https://omarchy.org) shell (Quickshell/QML)
 - Full **Weather Plus** forecast/radar view merged into `weather-plus`
 - Weather: [MET Norway](https://api.met.no), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Radar and lightning in the North: [yr.no](https://www.yr.no)
