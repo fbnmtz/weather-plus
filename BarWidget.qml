@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
@@ -51,6 +52,22 @@ BarWidget {
     if ("anchorItem" in target) target.anchorItem = button
     if ("hostWidget" in target) target.hostWidget = root
     if ("service" in target) target.service = root.service
+  }
+
+  // Hover tooltip: exactly the string the right-click notification sends.
+  // `omarchy-notification-send "$(omarchy-weather-status)"` on right press
+  // uses the output of omarchy-weather-status as the notification headline;
+  // keep a cached copy of that same output for the bar tooltip.
+  property string notificationText: ""
+
+  function refreshNotificationText() {
+    if (weatherStatusProc.running) return
+    weatherStatusProc.running = true
+  }
+
+  onNotificationTextChanged: {
+    if (!notificationText) return
+    if (bar && button.tooltipHovered) bar.showTooltip(button, notificationText)
   }
 
   // The settings on this widget's bar entry shape the forecast the service
@@ -161,6 +178,8 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  Component.onCompleted: refreshNotificationText()
+
   onBarChanged: {
     injectSimplePanel()
     injectDetailsPanel()
@@ -179,6 +198,26 @@ BarWidget {
     id: unloadDetails
     interval: 5000
     onTriggered: if (!root.detailsOpened) root.detailsWanted = false
+  }
+
+  // Same command whose output right-click sends to omarchy-notification-send.
+  Process {
+    id: weatherStatusProc
+    command: ["omarchy-weather-status"]
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.notificationText = text.trim()
+    }
+  }
+
+  Timer {
+    id: weatherStatusTimer
+    interval: 60000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refreshNotificationText()
   }
 
   Loader {
@@ -209,11 +248,11 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: barIconText
-    labelText: barLabelText
+    text: root.barIconText
+    labelText: root.barLabelText
     slotSize: Style.bar.statusSlot
-    // Tooltip suppressed because the panel is the detail view.
-    tooltipText: ""
+    // Hover shows the same info right-click sends as a notification.
+    tooltipText: root.notificationText
 
     onPressed: function(b) {
       if (!root.bar) return

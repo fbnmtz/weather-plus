@@ -851,7 +851,7 @@ Panel {
             id: locationField
             visible: root.editingLocation
             width: parent.width
-            trailingPadding: locationEditActions.width + Style.space(8)
+            rightPadding: horizontalPadding + locationEditActions.width + Style.space(8)
             enabled: !root.savingLocation
             placeholderText: Commons.I18n.t("weather.searchCity")
             foreground: root.bar.foreground
