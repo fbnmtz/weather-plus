@@ -238,7 +238,7 @@ not installed by `omarchy plugin add`. After installing `cargo`, install it
 from its git repository:
 
 ```sh
-cargo install --locked --git https://github.com/morellodev/tmaps tmaps
+cargo install --locked --git https://github.com/morellodev/tmaps --rev 0141af19603124de2ba0e121d64d842c1ae321b8 tmaps
 # verify:
 command -v tmaps
 tmaps --version
@@ -248,9 +248,9 @@ tmaps --version
 Persist `export PATH="$HOME/.cargo/bin:$PATH"` in your shell profile if
 `command -v tmaps` finds nothing. If you use rustup without modifying `PATH`,
 either export `$HOME/.cargo/bin` as above or add a symlink:
-`ln -s ~/.cargo/bin/tmaps ~/.local/bin/tmaps`. On Homebrew-only systems, an
-alternative is `brew install morellodev/tap/tmaps`; Omarchy/Arch does not need
-Homebrew.
+`ln -s ~/.cargo/bin/tmaps ~/.local/bin/tmaps`.
+`tmaps` is pinned to full commit `0141af19603124de2ba0e121d64d842c1ae321b8`
+(`v0.3.0`); `--locked` alone does not pin the `tmaps` repository revision.
 
 The plugin picks the first available terminal from `foot`, `kitty`,
 `alacritty`, `ghostty`, `wezterm`, `xterm` and `x-terminal-emulator`. Set
