@@ -1,4 +1,4 @@
-# My Weather for Omarchy
+# weather-plus
 
 A bar widget for the [Omarchy](https://omarchy.org) shell that replaces
 the built-in weather widget. It merges the simple built-in weather pill
@@ -43,18 +43,85 @@ language chosen in Omarchy, else the system locale; English for anything else.
 omarchy plugin add https://github.com/fbnmtz/weather-plus.git --enable
 ```
 
-Remove it with `omarchy plugin remove weather-plus`.
-Optionally remove the cache that holds up to ~100MB:
-`rm -rf ~/.cache/weather-plus`
+`omarchy plugin add` clones the repository into
+`~/.config/omarchy/plugins/weather-plus`, validates `manifest.json`, installs no
+separate dependency packages, rescans Omarchy's shell plugins, and, with
+`--enable`, enables `weather-plus`. Non-interactive installs should also pass
+`--yes`; on Omarchy, `omarchy plugin add` requires confirmation unless `--yes`
+is given.
 
-Needs `curl` and ImageMagick (for the radar), both included in Omarchy.
-The optional **Terminal** map view needs the small renderer built from
-[TerminalMap](https://github.com/psmux/TerminalMap); the optional **↗** button
-that opens the full TUI needs [tmaps](https://github.com/morellodev/tmaps).
-The weather radar works without either.
+### Required dependencies
+
+The weather pill, forecast, warnings and radar need:
+
+- `curl`, for HTTPS requests
+- `git`, for `omarchy plugin add` / updates
+- `jq`, used by Omarchy's weather helper
+- ImageMagick (`imagemagick`, `magick`), for radar image processing
+- `bash`, `coreutils`, and `omarchy` / `omarchy-shell`
+
+On Omarchy/Arch these are normally already installed; if not:
+
+```sh
+omarchy pkg add curl git jq imagemagick
+```
+
+`cargo` / Rust are **not** needed for the weather pill, forecast, warnings, or
+radar. They are only needed for the optional **Terminal** map renderer and for
+building the optional `tmaps` CLI; see below.
 
 Enabling the plugin puts it in the built-in weather widget's place in the bar.
 Disabling or removing it brings the built-in back.
+
+## Uninstall
+
+Disable `weather-plus` but keep the files:
+
+```sh
+omarchy plugin disable weather-plus
+# disabling removes it from the bar and restores the built-in weather widget;
+# to re-enable: omarchy plugin enable weather-plus
+```
+
+Uninstall/remove it:
+
+```sh
+omarchy plugin remove weather-plus
+# non-interactive: omarchy plugin remove weather-plus --yes
+```
+
+`omarchy plugin remove` disables it first, removes
+`~/.config/omarchy/plugins/weather-plus` (a `git clone` is deleted; a symlink is
+unlinked, not its target), restores `omarchy.weather`, and rescans plugins.
+Omarchy updates `~/.config/omarchy/shell.json`; no manual edit is needed.
+If a non-git plugin directory is removed without `.git`, Omarchy may move it
+to `~/.config/omarchy/plugins/.weather-plus.bak.*` instead of deleting it.
+Then, if no shell restart is triggered, run `omarchy restart shell` or
+`omarchy-shell shell rescanPlugins`.
+
+Optional cache cleanup; this removes downloaded radar/map caches and the
+`weather-plus` cache (up to ~100MB):
+
+```sh
+rm -rf ~/.cache/weather-plus
+```
+
+Cache locations include `~/.cache/weather-plus/tiles/`,
+`~/.cache/weather-plus/terminal-frame/`, and
+`~/.cache/weather-plus/terminal-map/`. The optional renderers are separate
+packages; removing `weather-plus` does not uninstall them. To remove the
+optional terminal renderer, if installed:
+
+```sh
+rm -f "${XDG_BIN_HOME:-$HOME/.local/bin}/weather-plus-terminalmap-frame"
+cargo uninstall tmaps
+# or, if installed with Homebrew: brew uninstall tmaps
+```
+
+`~/.local/state/omarchy/settings/weather.json` stores the weather location and
+is shared with Omarchy's built-in weather widget; `omarchy plugin remove
+weather-plus` does not delete it. Remove it only if you also no longer want
+`omarchy.weather`. `~/.cache/weather-plus` is safe to delete; it is rebuilt.
 
 ## Use
 
@@ -100,31 +167,90 @@ neighbourhood names are drawn in the theme's accent colour so they stand out
 from the braille basemap; both colours follow the current Omarchy theme. The
 frame is rendered on demand, so it is still when you are not changing the view.
 
-Install the renderer (Rust is needed once; no sudo, installed in
-`~/.local/bin`):
+The **Terminal** map itself needs no extra package beyond the required
+`curl`, ImageMagick, and Omarchy dependencies. Its *embedded* braille renderer
+and the *optional* `tmaps` TUI need **Cargo + Rust**. They are separate:
+`scripts/install-terminalmap-frame` builds `weather-plus-terminalmap-frame`;
+`tmaps` is a separate CLI installed from `morellodev/tmaps`. The weather radar
+works without either.
+
+#### 1. Install `cargo`
+
+On Omarchy/Arch, Cargo is provided by the `rust` package; there is no separate
+`cargo` Arch package. Choose one Rust toolchain, not both `rust` and `rustup`:
+
+```sh
+# Omarchy/Arch Rust toolchain
+omarchy pkg add rust
+cargo --version
+rustc --version
+```
+
+Current Arch `rust` provides `cargo` and `rustc`. `tmaps` needs **Rust 1.96 or
+newer**. If the packaged toolchain is older, use `rustup` instead:
+
+```sh
+omarchy pkg add rustup
+rustup default stable       # or: rustup toolchain install stable && rustup default stable
+rustup update stable        # update if `rustc --version` is below 1.96
+rustc --version             # must be >= 1.96 for tmaps
+cargo --version
+```
+
+`omarchy pkg add` installs Arch packages through `pacman`; `rustup` is an Arch
+package, not a `tmaps` package. `cargo install` does **not** install `cargo`
+itself. Ensure `~/.cargo/bin` is in `PATH` for `tmaps`, and
+`${XDG_BIN_HOME:-$HOME/.local/bin}` for `weather-plus-terminalmap-frame`:
+
+```sh
+export PATH="$HOME/.cargo/bin:${XDG_BIN_HOME:-$HOME/.local/bin}:$PATH"
+# persist this in ~/.bashrc or ~/.profile; on Omarchy, restart the shell afterwards
+command -v cargo
+command -v tmaps                         # after installing tmaps
+command -v weather-plus-terminalmap-frame
+```
+
+#### 2. Optional: embedded Terminal map renderer
+
+Install the renderer; no sudo; installed as
+`${XDG_BIN_HOME:-$HOME/.local/bin}/weather-plus-terminalmap-frame`:
 
 ```sh
 scripts/install-terminalmap-frame
 ```
 
+The script checks `cargo`, prepends `$HOME/.cargo/bin` to `PATH`, builds
+`tools/terminalmap-frame` in release mode, and installs `weather-plus-terminalmap-frame`.
 It builds a tiny wrapper around [TerminalMap](https://github.com/psmux/TerminalMap)'s
 SDK at a pinned commit. Its vector-tile cache lives under
 `~/.cache/weather-plus/terminal-frame/`. Without it the button shows a hint
 in the shell journal and the radar keeps working.
 
+#### 3. Optional: `tmaps` TUI
+
 **↗**, or `omarchy-shell omarchy.weather terminalWindow`, opens the full
 [tmaps](https://github.com/morellodev/tmaps) TUI. With `foot` on Hyprland the
 window is made floating and placed exactly over the map box (the old string
-dispatchers and the newer Lua ones are both supported). tmaps needs Rust 1.96
-or newer:
+dispatchers and the newer Lua ones are both supported).
+
+`tmaps` is **not** an Arch package in Omarchy's `omarchy pkg add` flow and is
+not installed by `omarchy plugin add`. After installing `cargo`, install it
+from its git repository:
 
 ```sh
 cargo install --locked --git https://github.com/morellodev/tmaps tmaps
-# or: brew install morellodev/tap/tmaps
+# verify:
+command -v tmaps
+tmaps --version
 ```
 
-If rustup was installed without modifying your PATH and `command -v tmaps`
-finds nothing, add a link: `ln -s ~/.cargo/bin/tmaps ~/.local/bin/tmaps`.
+`cargo install` installs the `tmaps` binary, usually in `~/.cargo/bin/tmaps`.
+Persist `export PATH="$HOME/.cargo/bin:$PATH"` in your shell profile if
+`command -v tmaps` finds nothing. If you use rustup without modifying `PATH`,
+either export `$HOME/.cargo/bin` as above or add a symlink:
+`ln -s ~/.cargo/bin/tmaps ~/.local/bin/tmaps`. On Homebrew-only systems, an
+alternative is `brew install morellodev/tap/tmaps`; Omarchy/Arch does not need
+Homebrew.
 
 The plugin picks the first available terminal from `foot`, `kitty`,
 `alacritty`, `ghostty`, `wezterm`, `xterm` and `x-terminal-emulator`. Set
@@ -169,10 +295,15 @@ uv run scripts/build-basemap.py   # download, extract, render, places
 
 ## Credits
 
+- `weather-plus` plugin by [fbnmtz](https://github.com/fbnmtz), MIT license; source: [github.com/fbnmtz/weather-plus](https://github.com/fbnmtz/weather-plus)
+- Built for the [Omarchy](https://omarchy.org) shell (Quickshell/QML); simple pill/popup originates from Omarchy's built-in `omarchy.weather`, and `manifest.json` records `omarchy.clonedFrom: omarchy.weather`
+- Full **Weather Plus** forecast/radar view merged into `weather-plus`
 - Weather: [MET Norway](https://api.met.no), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Radar and lightning in the North: [yr.no](https://www.yr.no)
 - Radar elsewhere: [Weather data by RainViewer](https://www.rainviewer.com)
 - Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL
 - Place search: [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api)
-- Optional terminal map: [tmaps](https://github.com/morellodev/tmaps) with tiles by [OpenFreeMap](https://openfreemap.org)
+- Optional embedded terminal map renderer: `weather-plus-terminalmap-frame`, built around [TerminalMap](https://github.com/psmux/TerminalMap)'s SDK at a pinned commit; terminal-map tiles by [OpenFreeMap](https://openfreemap.org)
+- Optional terminal map TUI: [tmaps](https://github.com/morellodev/tmaps) by morellodev, with tiles by [OpenFreeMap](https://openfreemap.org)
+- Optional terminal map rendering uses [Rust/Cargo](https://www.rust-lang.org/tools/install); `tmaps` needs Rust 1.96 or newer
 - Location when none is set: Omarchy's geo service (geo.omarchy.org)

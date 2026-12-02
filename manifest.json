@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "weather-plus",
-  "name": "Weather-plus",
+  "name": "weather-plus",
   "version": "2.0.0",
-  "author": "fgm",
+  "author": "fbnmtz",
   "license": "MIT",
   "description": "Weather pill with detail popup, and the full Weather Plus forecast and radar view behind its Details button.",
   "kinds": [
