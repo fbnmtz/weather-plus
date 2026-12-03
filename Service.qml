@@ -410,7 +410,8 @@ Scope {
     console.log("weather-plus: " + kind + " HTTP " + (response.status || "failed")
       + (response.headers.expires ? ", expires " + response.headers.expires : ""))
     if (response.status === 203)
-      console.warn("weather-plus: " + kind + " API version is deprecated: " + url)
+      // Avoid logging the full URL because request URLs contain precise location coordinates.
+      console.warn("weather-plus: " + kind + " API version is deprecated (provider " + Model.requestService(kind) + ")")
     if (response.status === 200 || response.status === 203 || response.status === 304) {
       var parsedBody = null
       if (response.status !== 304) {
@@ -453,7 +454,8 @@ Scope {
       backoffUntil = next
       recordFailure(kind, url, "HTTP 429")
     } else {
-      if (response.status === 403) console.warn("weather-plus: 403 Forbidden for " + url)
+      // Avoid logging the full URL because request URLs contain precise location coordinates.
+      if (response.status === 403) console.warn("weather-plus: " + kind + " HTTP 403 Forbidden (provider " + Model.requestService(kind) + ")")
       recordFailure(kind, url, response.status ? "HTTP " + response.status : "network error")
     }
 
@@ -1399,7 +1401,10 @@ Scope {
     }
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: if (text.trim() !== "") console.warn("weather-plus/" + fetchProc.kind + ": " + text.trim())
+      onStreamFinished: {
+        // Avoid logging raw stderr because network diagnostics may include request URLs with location coordinates.
+        if (text.trim() !== "") console.warn("weather-plus/" + fetchProc.kind + ": request produced diagnostic output (provider " + Model.requestService(fetchProc.kind) + ")")
+      }
     }
   }
 
