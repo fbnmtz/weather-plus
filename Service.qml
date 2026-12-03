@@ -111,6 +111,9 @@ Scope {
   // Place names arrive as a second, same-sized layer from the renderer.
   property string terminalLabels: ""
   property string terminalFrameError: ""
+  // True when the terminal renderer dependency is missing, so the UI can offer installation actions.
+  readonly property bool terminalRendererMissing: terminalFrameError.toLowerCase().indexOf("not installed") !== -1
+  readonly property string terminalInstallScript: Qt.resolvedUrl("scripts/install-terminalmap-frame").toString().replace(/^file:\/\//, "")
   property bool terminalFrameBusy: false
   property bool terminalFramePending: false
   property int terminalCols: 80
@@ -181,6 +184,20 @@ Scope {
     terminalFrameError = ""
     terminalFrameProc.command = Model.terminalFrameCommand(c.lat, c.lon, terminalZoom, terminalCols, terminalRows)
     terminalFrameProc.running = true
+  }
+
+  function inspectTerminalInstallScript() {
+    // Open the install script in the user's editor so the user can inspect it before running it.
+    terminalActionProc.running = false
+    terminalActionProc.command = ["omarchy-launch-editor", terminalInstallScript]
+    terminalActionProc.running = true
+  }
+
+  function runTerminalInstallScript() {
+    // Run the dependency install script in a floating terminal so build progress and errors are visible.
+    terminalActionProc.running = false
+    terminalActionProc.command = ["omarchy-launch-floating-terminal-with-presentation", "bash", terminalInstallScript]
+    terminalActionProc.running = true
   }
 
   // The pointer is on a bar widget, so its panel may open next: check what
@@ -1526,6 +1543,9 @@ Scope {
       onStreamFinished: if (text.trim() !== "") console.warn("weather-plus: terminal map: " + text.trim())
     }
   }
+
+  // One-shot launcher for user-triggered terminal dependency actions (inspect/install script).
+  Process { id: terminalActionProc }
 
   // The embedded braille view is a one-shot render per pan/zoom/size change,
   // not a live terminal: no cursor, no key grabbing, no extra window.

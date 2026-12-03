@@ -2366,18 +2366,82 @@ Panel {
             verticalAlignment: Text.AlignTop
           }
 
-          Text {
+          Column {
             anchors.centerIn: parent
             visible: root.terminalFrame === ""
-            textFormat: Text.PlainText
-            text: root.terminalFrameError !== "" ? root.terminalFrameError
-              : root.terminalLoadingText
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
             width: parent.width - Style.space(24)
+            spacing: Style.space(10)
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              // Show a friendly missing-dependency message with install actions; otherwise show render errors/loading state.
+              text: root.service && root.service.terminalRendererMissing
+                ? root.t.terminalRendererMissing
+                : root.terminalFrameError !== "" ? root.terminalFrameError
+                : root.terminalLoadingText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              horizontalAlignment: Text.AlignHCenter
+              wrapMode: Text.Wrap
+            }
+
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              visible: root.service && root.service.terminalRendererMissing
+              spacing: Style.space(8)
+
+              Rectangle {
+                width: inspectLabel.implicitWidth + Style.space(14)
+                height: Style.space(24)
+                radius: Style.cornerRadius
+                color: inspectMouse.containsMouse ? Style.hoverFillFor(root.fg, Color.accent)
+                  : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10)
+
+                Text {
+                  id: inspectLabel
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: root.t.terminalInspectScript
+                  color: root.fg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+                MouseArea {
+                  id: inspectMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: if (root.service) root.service.inspectTerminalInstallScript()
+                }
+              }
+
+              Rectangle {
+                width: installLabel.implicitWidth + Style.space(14)
+                height: Style.space(24)
+                radius: Style.cornerRadius
+                color: installMouse.containsMouse ? Style.hoverFillFor(root.fg, Color.accent)
+                  : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10)
+
+                Text {
+                  id: installLabel
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: root.t.terminalInstallRenderer
+                  color: root.fg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+                MouseArea {
+                  id: installMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: if (root.service) root.service.runTerminalInstallScript()
+                }
+              }
+            }
           }
 
           Row {
